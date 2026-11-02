@@ -1,6 +1,7 @@
 include:
   - project-reading.yml
   - project-bookmarks.yml
+  - project-updater.yml
 
 name: Dcamp
 options:

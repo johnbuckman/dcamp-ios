@@ -48,6 +48,9 @@ struct SettingsView: View {
                 profileSection
                 appearanceSection
                 TextSizeSettingsSection()
+                #if targetEnvironment(macCatalyst)
+                MacUpdateSettingsSection()
+                #endif
                 languageSection
                 locationSection
                 notifSection
