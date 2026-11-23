@@ -72,8 +72,15 @@ final class ChatStore {
     private let api = DcampAPI.shared
     private let realtime: RealtimeService = PollingRealtime()
 
-    func start() async {
-        await reload()
+    /// `focus` = a deep-linked chat line (summary citation / notification): load
+    /// from that line forward, so it is on screen even when it's older than the
+    /// latest 80 lines.
+    func start(focus: Int? = nil) async {
+        if let focus, focus > 0, let r = try? await api.chatLines(from: focus), !r.lines.isEmpty {
+            lines = r.lines; lastID = max(r.lastId ?? 0, lines.map(\.id).max() ?? 0)
+        } else {
+            await reload()
+        }
         realtime.start(interval: 3) { [weak self] in await self?.poll() ?? false }
     }
     func stop() { realtime.stop() }
@@ -90,9 +97,17 @@ final class ChatStore {
         let streamingMin = lines.filter { ($0.streaming ?? 0) != 0 }.map(\.id).min()
         let since = streamingMin.map { $0 - 1 } ?? lastID
         guard let r = try? await api.chatLines(since: since) else { return false }
-        var byId = Dictionary(lines.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
-        for line in r.lines { byId[line.id] = line }
-        lines = byId.values.sorted { $0.id < $1.id }
+        // Update in place + append, keeping the server's time order. Never re-sort by
+        // id: imported history has ids running BACKWARDS in time, so after a deep-link
+        // load (`from`, months of history) an id sort shuffled the whole room.
+        if !r.lines.isEmpty {
+            let index = Dictionary(lines.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+            var updated = lines
+            for line in r.lines {
+                if let i = index[line.id] { updated[i] = line } else { updated.append(line) }
+            }
+            lines = updated
+        }
         lastID = max(lastID, r.lastId ?? lines.last?.id ?? lastID)
         return !r.lines.isEmpty
     }
@@ -106,7 +121,10 @@ final class ChatStore {
 }
 
 struct ChatView: View {
+    /// A chat line to open at (from `#/chat?m=<id>` links), else the latest lines.
+    var focusLine: Int? = nil
     @Environment(SessionStore.self) private var session
+    @State private var highlighted: Int?
     @State private var store = ChatStore()
     @State private var editingLine: ChatLine?
     @State private var didInitialScroll = false
@@ -138,6 +156,7 @@ struct ChatView: View {
                                     }
                                 }
                                 .padding(.bottom, 4)
+                                .background(highlighted == line.id ? Color.yellow.opacity(0.25) : Color.clear)
                                 .id(line.id)
                                 .contextMenu {
                                     Button { copyChatLink(line.id) } label: { Label(T("Link to this"), systemImage: "link") }
@@ -152,11 +171,21 @@ struct ChatView: View {
                 }
                 // Open directly at the most recent line (no scroll from the top);
                 // only animate to the bottom for NEW lines after the first fill.
-                .defaultScrollAnchor(.bottom)
+                .defaultScrollAnchor(focusLine == nil ? .bottom : .top)
                 .onChange(of: store.lines.count) {
                     guard let last = store.lines.last else { return }
-                    if didInitialScroll {
-                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                    if !didInitialScroll, let f = focusLine, store.lines.contains(where: { $0.id == f }) {
+                        didInitialScroll = true
+                        highlighted = f
+                        Task {
+                            try? await Task.sleep(nanoseconds: 150_000_000)
+                            proxy.scrollTo(f, anchor: .top)
+                            try? await Task.sleep(nanoseconds: 2_500_000_000)
+                            withAnimation(.easeOut(duration: 0.6)) { highlighted = nil }
+                        }
+                    } else if didInitialScroll {
+                        // Opened at a linked line: don't yank the reader away to new lines.
+                        if focusLine == nil { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
                     } else {
                         didInitialScroll = true
                     }
@@ -184,7 +213,7 @@ struct ChatView: View {
         .sheet(item: $editingLine) { line in
             ComposeView(mode: .editChat(line: line)) { _ in Task { await store.reload() } }
         }
-        .task { await store.start() }
+        .task { await store.start(focus: focusLine) }
         .onDisappear { store.stop() }
     }
 }

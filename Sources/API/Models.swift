@@ -490,6 +490,19 @@ enum DcampRoute {
         return nil
     }
 
+    /// A Chat Room route: "#/chat", "/chat?m=123" (summary citations, notifications,
+    /// "Link to this") or the clean "/dcamp/chat".
+    static func isChat(_ route: String?) -> Bool {
+        guard let route else { return false }
+        return route.range(of: "^[#/]*(support/)?(dcamp/)?#?/?chat(\\?|/|$)", options: .regularExpression) != nil
+    }
+
+    /// The chat line a Chat Room route points at ("?m=NN"), if any.
+    static func chatLineID(from route: String?) -> Int? {
+        guard isChat(route), let route, let r = route.range(of: "m=") else { return nil }
+        return Int(route[r.upperBound...].prefix { $0.isNumber })
+    }
+
     /// Comment anchor from "?c=NN" in a route.
     static func commentID(from route: String?) -> Int? {
         guard let route, let r = route.range(of: "c=") else { return nil }

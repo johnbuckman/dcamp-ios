@@ -165,8 +165,11 @@ actor DcampAPI {
 
     // MARK: - Chat
 
-    func chatLines(room: String = "main", since: Int = 0) async throws -> ChatResponse {
-        try await call("chat", ["room": room, "since": String(since)])
+    /// `from` = a deep-linked line: the server returns that line and everything newer.
+    func chatLines(room: String = "main", since: Int = 0, from: Int = 0) async throws -> ChatResponse {
+        var p = ["room": room, "since": String(since)]
+        if from > 0 { p["from"] = String(from) }
+        return try await call("chat", p)
     }
 
     func chatPost(room: String = "main", bodyHTML: String) async throws {

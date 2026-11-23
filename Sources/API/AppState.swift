@@ -26,9 +26,13 @@ final class Router {
         return true
     }
 
+    /// Set to open the Chat Room: the chat line to show, or 0 for the latest lines.
+    var chatLine: Int?
+
     func open(route token: String?) {
         if let pid = DcampRoute.personID(from: token) { personID = pid }
         else if let mid = DcampRoute.messageID(from: token) { threadID = mid }
+        else if DcampRoute.isChat(token) { chatLine = DcampRoute.chatLineID(from: token) ?? 0 }
     }
 }
 

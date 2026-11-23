@@ -5,7 +5,7 @@ struct PersonRef: Identifiable { let id: Int }
 
 /// Navigation destinations for the single-column stack (mirrors the web app,
 /// which is one centered column with a persistent top bar — not master/detail).
-enum Dest: Hashable { case board(Int), thread(Int), chat, dms, dm(Int), search, find }
+enum Dest: Hashable { case board(Int), thread(Int), chat, chatAt(Int), dms, dm(Int), search, find }
 
 /// App shell: a `NavigationStack` over the warm-paper forums home, matching the
 /// dcamp web layout. Notifications + account live in the top bar.
@@ -64,11 +64,16 @@ struct MainView: View {
         .task { await startLive() }
         .onChange(of: router.threadID) { _, id in if let id { path.append(.thread(id)); router.threadID = nil } }
         .onChange(of: router.dmID) { _, id in if let id { path.append(.dm(id)); router.dmID = nil } }
+        .onChange(of: router.chatLine) { _, line in
+            guard let line else { return }
+            path.append(line > 0 ? .chatAt(line) : .chat); router.chatLine = nil
+        }
         .onReceive(NotificationCenter.default.publisher(for: .dcampOpenRoute)) { note in
             let route = note.userInfo?["route"] as? String
             if let id = DcampRoute.messageID(from: route) { path.append(.thread(id)) }
             else if let id = DcampRoute.dmID(from: route) { path.append(.dm(id)) }
             else if let id = DcampRoute.personID(from: route) { router.personID = id }
+            else if DcampRoute.isChat(route) { router.open(route: route) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .dcampPushTokenReady)) { _ in
             Task { await PushManager.shared.registerToken() }
@@ -83,6 +88,7 @@ struct MainView: View {
                 }
                 .dcampChrome(notifStore: notifStore, showNotifs: $showNotifs, showAccount: $showAccount)
         }
+        .environment(\.dcHome, DCHomeAction(depth: path.count) { path.removeAll() })
     }
 
     @ViewBuilder private func destination(_ dest: Dest) -> some View {
@@ -93,6 +99,7 @@ struct MainView: View {
             }
         case .thread(let id): ThreadDetailView(messageID: id).id(id)
         case .chat: ChatView()
+        case .chatAt(let line): ChatView(focusLine: line).id(line)
         case .dms: DMListView(path: $path)
         case .dm(let id): DMThreadView(convoID: id).id(id)
         case .search: SearchView(path: $path)
@@ -115,7 +122,10 @@ struct MainView: View {
         if let id = DcampRoute.messageID(from: route) { path.append(.thread(id)) }
         else if let id = DcampRoute.dmID(from: route) { path.append(.dm(id)) }
         else if let id = DcampRoute.personID(from: route) { router.personID = id }
-        else if route.contains("/chat") { path.append(.chat) }
+        else if DcampRoute.isChat(route) || route.contains("/chat") {
+            let line = DcampRoute.chatLineID(from: route)
+            path.append(line.map { .chatAt($0) } ?? .chat)
+        }
     }
 
     private func startLive() async {
@@ -152,6 +162,7 @@ struct MainView: View {
             if let id = DcampRoute.messageID(from: route) { path.append(.thread(id)) }
             else if let id = DcampRoute.dmID(from: route) { path.append(.dm(id)) }
             else if let id = DcampRoute.personID(from: route) { router.personID = id }
+            else if DcampRoute.isChat(route) { router.open(route: route) }
         }
         await PushManager.shared.enablePush()
     }
@@ -199,6 +210,32 @@ private extension View {
     }
 }
 
+/// "Back to the home page" for the leading toolbar: `depth` = screens pushed above
+/// home (the button only shows from 2 deep; at 1 deep Back already goes home).
+struct DCHomeAction {
+    var depth = 0
+    var goHome: () -> Void = {}
+}
+
+extension EnvironmentValues {
+    @Entry var dcHome = DCHomeAction()
+}
+
+struct DCHomeButton: View {
+    @Environment(\.dcHome) private var home
+    var body: some View {
+        if home.depth >= 2 {
+            Button { home.goHome() } label: {
+                Image(systemName: "house")
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(width: 44, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(T("Home"))
+        }
+    }
+}
+
 /// A wider back button (the iOS 26 system back was too small a tap target, esp.
 /// with a mouse on Catalyst). Swipe-back still works — see the UINavigationController
 /// extension below, which keeps the interactive pop gesture alive with the default
@@ -219,7 +256,10 @@ extension View {
     /// Replace the system back button with DCBackButton (a bigger tap target).
     func dcWideBack() -> some View {
         navigationBarBackButtonHidden(true)
-            .toolbar { ToolbarItem(placement: .topBarLeading) { DCBackButton() } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { DCHomeButton() }
+                ToolbarItem(placement: .topBarLeading) { DCBackButton() }
+            }
     }
 }
 
@@ -238,80 +278,7 @@ extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
 
 // MARK: - Forums home (card grid)
 
-struct ForumsHomeView: View {
-    @Binding var path: [Dest]
-    @Environment(SessionStore.self) private var session
-    @Environment(UIStrings.self) private var uiStrings
-    @State private var dmUnread = 0
-    @State private var chatStat: String? = nil
-
-    // Matches the web forums grid: repeat(auto-fill, minmax(240px, 1fr)).
-    private let cols = [GridItem(.adaptive(minimum: 240), spacing: 14)]
-
-    var body: some View {
-        // Re-render the translated board names/descriptions once the server ui_map
-        // finishes loading (it arrives after this view first paints at launch).
-        let _ = uiStrings.revision
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(T("Forums")).font(.system(size: 32, weight: .heavy)).foregroundStyle(Color.dcInk)
-                    Text("\(T("Forums")): \(session.boards.filter(\.isCore).count)").font(.system(size: 15)).foregroundStyle(Color.dcMuted)
-                }
-
-                SummarizeBar(kind: .home)
-
-                LazyVGrid(columns: cols, spacing: 14) {
-                    // Blog/Docs go in "Other" below, as on the web home (the server sorts by name).
-                    ForEach(session.boards.filter { !$0.isContent }) { board in
-                        Button { path.append(.board(board.id)) } label: { ForumCard(board: board) }
-                            .buttonStyle(.plain)
-                    }
-                }
-
-                DCSectionLabel(text: T("Other")).padding(.top, 6)
-                LazyVGrid(columns: cols, spacing: 14) {
-                    Button { path.append(.chat) } label: {
-                        OtherCard(icon: "bubble.left.and.bubble.right.fill", tint: Color.dcAccent,
-                                  title: T("Chat Room"), subtitle: T("Live community chat for Decent espresso owners."),
-                                  badge: session.chatUnread, stat: chatStat)
-                    }.buttonStyle(.plain)
-                    Button { path.append(.dms) } label: {
-                        OtherCard(icon: "envelope.fill", tint: Color(red: 0.55, green: 0.36, blue: 0.86),
-                                  title: T("Direct Messages"), subtitle: T("Private conversations."), badge: dmUnread)
-                    }.buttonStyle(.plain)
-                    // Blog, Docs: every website article as a read-only topic (web order: after DMs).
-                    ForEach(session.boards.filter(\.isContent)) { board in
-                        Button { path.append(.board(board.id)) } label: { ForumCard(board: board) }
-                            .buttonStyle(.plain)
-                    }
-                    if session.showRegions || session.showRoasters {
-                        Button { path.append(.find) } label: {
-                            OtherCard(icon: "map.fill", tint: Color(red: 0.20, green: 0.60, blue: 0.86),
-                                      title: T("Find forums"), subtitle: T("Discover regional & roaster forums."))
-                        }.buttonStyle(.plain)
-                    }
-                }
-            }
-            .padding(18)
-            .dcColumn()
-        }
-        .background(Color.dcBg)
-        .scrollContentBackground(.hidden)
-        .navigationBarTitleDisplayMode(.inline)
-        .task { dmUnread = await DcampAPI.shared.dmUnread(); await loadChatStat() }
-        .refreshable { dmUnread = await DcampAPI.shared.dmUnread(); await loadChatStat(); await session.refresh() }
-    }
-
-    private func loadChatStat() async {
-        let info = await DcampAPI.shared.chatInfo()
-        chatStat = info.last24 > 0
-            ? T("Messages: {t} · {r} in the last 24h")
-                .replacingOccurrences(of: "{t}", with: "\(info.total)")
-                .replacingOccurrences(of: "{r}", with: "\(info.last24)")
-            : T("Messages: {t}").replacingOccurrences(of: "{t}", with: "\(info.total)")
-    }
-}
+// ForumsHomeView (the card grid + edit mode) lives in HomeView.swift.
 
 /// Board metadata → icon + tint, mirroring the web's per-forum badges.
 enum ForumStyle {
@@ -333,6 +300,8 @@ enum ForumStyle {
 
 struct ForumCard: View {
     let board: Board
+    var onMarkRead: (() -> Void)? = nil   // long-press the unread pip → "Mark all read"
+    var onOpen: (() -> Void)? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Image(systemName: ForumStyle.icon(board))
@@ -344,9 +313,7 @@ struct ForumCard: View {
                 Text(T(board.name)).font(.system(size: 19, weight: .bold)).foregroundStyle(Color.dcInk)
                 // Unread pip: new threads since this member's last visit (web `p.new_since`).
                 if let ns = board.newSince, ns > 0 {
-                    Text("\(ns)").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
-                        .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(Color.dcAccent, in: Capsule())
+                    UnreadPip(count: ns, onMarkRead: onMarkRead, onOpen: onOpen)
                 }
             }
             if let d = board.description, !d.isEmpty {
@@ -366,6 +333,8 @@ struct OtherCard: View {
     let icon: String; let tint: Color; let title: String; let subtitle: String
     var badge: Int = 0
     var stat: String? = nil
+    var onMarkRead: (() -> Void)? = nil   // long-press the badge → "Mark all read"
+    var onOpen: (() -> Void)? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
@@ -375,9 +344,7 @@ struct OtherCard: View {
                     .background(tint, in: RoundedRectangle(cornerRadius: 10))
                 Spacer()
                 if badge > 0 {
-                    Text("\(badge)").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
-                        .padding(.horizontal, 7).padding(.vertical, 2)
-                        .background(Color.red, in: Capsule())
+                    UnreadPip(count: badge, color: .red, fontSize: 13, onMarkRead: onMarkRead, onOpen: onOpen)
                 }
             }
             Text(title).font(.system(size: 19, weight: .bold)).foregroundStyle(Color.dcInk)

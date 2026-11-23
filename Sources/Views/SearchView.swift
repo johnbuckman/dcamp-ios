@@ -244,7 +244,7 @@ struct SearchView: View {
 
     private func open(_ hit: SearchHit) {
         switch hit.type {
-        case "chat": path.append(.chat)
+        case "chat": path.append((DcampRoute.chatLineID(from: hit.link) ?? hit.id).map { .chatAt($0) } ?? .chat)
         case "pings", "dm":
             if let id = DcampRoute.dmID(from: hit.link) ?? hit.id.map({ $0 }) { path.append(.dm(id)) }
         default:   // message + comment → parent thread

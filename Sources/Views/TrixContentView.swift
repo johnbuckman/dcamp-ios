@@ -30,8 +30,8 @@ struct TrixContentView: View {
                 let token = (URLComponents(url: url, resolvingAgainstBaseURL: false)?
                     .queryItems?.first(where: { $0.name == "t" })?.value ?? "")
                     .removingPercentEncoding ?? ""
-                if DcampRoute.personID(from: token) != nil {
-                    router.open(route: token)              // mention → person card
+                if DcampRoute.personID(from: token) != nil || DcampRoute.isChat(token) {
+                    router.open(route: token)              // mention → person card; chat citation → Chat Room
                 } else if let (board, slug) = DcampRoute.cleanMsgParts(from: token) {
                     // Clean summary anchor "/dcamp/<board>/<slug>": resolve to a message
                     // id, then open the thread (in-place if we're inside one, else via

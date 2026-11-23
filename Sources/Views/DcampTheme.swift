@@ -100,13 +100,18 @@ struct MachineBadge: View {
 struct FlowLayout: Layout {
     var hSpacing: CGFloat = 8
     var vSpacing: CGFloat = 6
+    /// Wrap tolerance. sizeThatFits returns the exact widest row, but the bounds we
+    /// are then placed in can come back a fraction narrower (pixel rounding), which
+    /// wrapped a row's last item (a chat line's "· 4mo ago") onto a row the height
+    /// never counted, drawing it over the message text.
+    private static let slack: CGFloat = 1
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxW = proposal.width ?? .infinity
         var x: CGFloat = 0, y: CGFloat = 0, lineH: CGFloat = 0, maxLineW: CGFloat = 0
         for v in subviews {
             let s = v.sizeThatFits(.unspecified)
-            if x > 0 && x + s.width > maxW { maxLineW = max(maxLineW, x - hSpacing); x = 0; y += lineH + vSpacing; lineH = 0 }
+            if x > 0 && x + s.width > maxW + Self.slack { maxLineW = max(maxLineW, x - hSpacing); x = 0; y += lineH + vSpacing; lineH = 0 }
             x += s.width + hSpacing; lineH = max(lineH, s.height)
         }
         maxLineW = max(maxLineW, x - hSpacing)
@@ -118,7 +123,7 @@ struct FlowLayout: Layout {
         var x: CGFloat = 0, y: CGFloat = 0, lineH: CGFloat = 0
         for v in subviews {
             let s = v.sizeThatFits(.unspecified)
-            if x > 0 && x + s.width > maxW { x = 0; y += lineH + vSpacing; lineH = 0 }
+            if x > 0 && x + s.width > maxW + Self.slack { x = 0; y += lineH + vSpacing; lineH = 0 }
             v.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), anchor: .topLeading, proposal: ProposedViewSize(s))
             x += s.width + hSpacing; lineH = max(lineH, s.height)
         }

@@ -219,4 +219,32 @@ extension DcampAPI {
         let r: R? = try? await call("person_activity", ["id": String(id)])
         return r?.items ?? r?.activity ?? []
     }
+
+    // MARK: - Mark all read (home card unread-count menu)
+    //
+    // No dedicated server action: these reuse what already clears each pip.
+    // A forum's pip counts threads newer than your last visit, which page 1 of its
+    // thread list records; the Chat Room's is cleared by its first (non-poll) load.
+
+    func markForumRead(projectID: Int) async {
+        _ = try? await rawData("messages", ["project_id": String(projectID), "offset": "0", "limit": "1"])
+    }
+
+    func markChatRead() async {
+        _ = try? await chatLines()
+    }
+
+    /// Opens every DM conversation that has unread messages (a 1-row read), which is
+    /// what moves its read marker and clears its Recent-activity items server-side.
+    func markAllDMsRead() async {
+        var offset = 0
+        for _ in 0..<10 {                       // at most 300 conversations
+            guard let page = try? await dmConversations(offset: offset, limit: 30) else { return }
+            for c in page.conversations where c.unreadCount > 0 {
+                _ = try? await dmThread(convoID: c.id, limit: 1)
+            }
+            guard page.hasMore else { return }
+            offset += page.conversations.count
+        }
+    }
 }

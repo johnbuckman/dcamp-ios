@@ -76,16 +76,7 @@ struct SummarizeBar: View {
 
             if expanded {
                 VStack(alignment: .leading, spacing: 10) {
-                    if let mine {   // "you were mentioned" callout (home summary)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label(T("You were mentioned"), systemImage: "at.circle.fill")
-                                .font(.system(size: 13, weight: .bold)).foregroundStyle(Color.dcAccentInk)
-                            TrixContentView(html: mine, paragraphSpacing: 8).font(.system(size: 14))
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.dcAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
-                    }
+                    if let mine { MentionedCallout(html: mine) }   // home summary
                     Group {
                         if loading {
                             HStack(spacing: 8) { ProgressView(); Text(T("Summarizing…")).font(.footnote).foregroundStyle(Color.dcMuted) }
@@ -123,10 +114,26 @@ struct SummarizeBar: View {
     }
 }
 
+/// The "You were mentioned" callout above the home summary (inline and in the sidebar).
+struct MentionedCallout: View {
+    let html: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(T("You were mentioned"), systemImage: "at.circle.fill")
+                .font(.system(size: 13, weight: .bold)).foregroundStyle(Color.dcAccentInk)
+            TrixContentView(html: html, paragraphSpacing: 8).font(.system(size: 14))
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.dcAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
 /// Persistent iPad side panel showing the pinned summary.
 struct SummarySidebarView: View {
     @Environment(SummaryPin.self) private var pin
     @State private var html: String?
+    @State private var mine: String?
     @State private var loading = true
 
     var body: some View {
@@ -143,7 +150,11 @@ struct SummarySidebarView: View {
                 if loading {
                     ProgressView().padding(.top, 40)
                 } else if let html {
-                    TrixContentView(html: html, paragraphSpacing: 8).font(.system(size: 14)).padding(14)
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let mine { MentionedCallout(html: mine) }
+                        TrixContentView(html: html, paragraphSpacing: 8).font(.system(size: 14))
+                    }
+                    .padding(14)
                 }
             }
         }
@@ -155,7 +166,8 @@ struct SummarySidebarView: View {
     private func load() async {
         guard let kind = pin.kind else { return }
         loading = true; defer { loading = false }
-        html = (try? await SummaryLoader.load(kind, days: pin.days))?.html
+        let r = try? await SummaryLoader.load(kind, days: pin.days)
+        html = r?.html; mine = r?.mine
     }
 }
 
