@@ -183,17 +183,19 @@ for the Test host.
 - **Read-only testing (screenshots, browsing)**: insert a throwaway login —
   `insert into users(email,pw) values('zztest-…@example.com','<pw>')` (only email+pw are
   NOT NULL; local `pw` is plaintext) — use it with `DCAMP_SMOKE_EMAIL/_PW`, then delete it
-  AND the `dcamp_people` row its first login created (`where email='zztest-…@example.com'`).
-- **Posting tests** need an owner: dcamp person #5 is a real machine owner (`can_post=1`) —
-  `select id,name,email from dcamp_people where id=5`, then join `users` for the pw. To make a
-  throwaway account postable, re-create the fixtures: a `dcamp_members` row, a qualifying
-  `carts`+`cart_detail` DE1 order (survives the owner reconcile), and a fake
-  `dcamp_bc_user_tokens` row (satisfies the beta "link Basecamp to post" gate).
+  AND the `dcamp_people` row its first login created (`where email='zztest-…@example.com'`)
+  AND its `dcamp_api_tokens` rows (that table keys on `userid` = `users.userid`, not person id).
+- **Posting tests** need an owner. Don't log in as a real member (e.g. person #5), even on the
+  dev DB: auto mode refuses it. Make a throwaway account postable instead: a `dcamp_members`
+  row plus a qualifying `carts`+`cart_detail` DE1 order (clone an existing carts row + its DE1
+  cart_detail row; it survives the owner reconcile). No Basecamp link is needed any more.
 - **Pointing a sim build at dev without changing its saved setting**: pass the launch argument
   `-dcamp_use_local_dev YES` (UserDefaults argument domain) to `simctl launch`.
-- **Posting requires BOTH**: owner (`dcamp_members` matched via the *cookie email*) AND
-  BC-linked. If an owner sees the read-only notice, suspect an email mismatch between their
-  login and their owner record.
+- **Posting requires** a verified machine owner (`dcamp_can_post`: `dcamp_members` matched via
+  the *cookie email*). A Basecamp link used to be required too; it no longer is
+  (`dcamp_require_bc_link` always allows). If an owner sees the read-only notice, suspect an
+  email mismatch between their login and their owner record. Blog/Docs never take new topics
+  (`no_new_topics`), whoever you are.
 
 Quick API probe:
 ```bash
