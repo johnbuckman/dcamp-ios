@@ -120,6 +120,14 @@ are in Claude's private memory / ask John — deliberately not in this repo.
     emits loose inline content between blocks as pseudo-`<p>`s (DM/chat bodies are often bare
     `text<br><br>text`), and a wrapper `<div>` takes its BALANCED close + recurses. Regression
     check: run old vs new `TrixParser` over live bodies and compare rendered-word coverage.
+13. **Never sort chat lines by id.** Imported chat history has ids running BACKWARDS in time;
+    the server orders by `created_at`. `ChatStore.poll()` used to re-sort by id, which scrambled
+    the room after a deep-link load (`chat` with `from=<line>`, months of history). It now updates
+    in place and appends, keeping the server's order.
+14. **`FlowLayout` needs wrap slack.** The bounds a layout is placed in can be a fraction narrower
+    than the width `sizeThatFits` returned (pixel rounding), so the last item wrapped onto a row
+    the height never counted — a chat line's "· 4mo ago" drew over the message text. A 1pt
+    tolerance on the wrap test fixes it; keep `sizeThatFits` and `placeSubviews` using the same rule.
 
 ---
 
