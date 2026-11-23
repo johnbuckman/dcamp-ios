@@ -74,7 +74,7 @@ struct ThreadListView: View {
                 Text(T(board.name)).font(.system(size: 26, weight: .heavy)).foregroundStyle(Color.dcInk)
             }
             Spacer()
-            if session.canPost {
+            if session.canPost && board.allowsNewTopics {
                 Button { composing = true } label: { Label(T("New message"), systemImage: "plus") }
                     .buttonStyle(DCPrimaryButtonStyle())
             }

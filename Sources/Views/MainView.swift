@@ -129,7 +129,7 @@ struct MainView: View {
         let env = ProcessInfo.processInfo.environment
         if let screen = env["DCAMP_SHOT_SCREEN"] {
             switch screen {
-            case "board": path = [.board(1)]
+            case "board": path = [.board(Int(env["DCAMP_SHOT_BOARD"] ?? "") ?? 1)]
             case "problems": path = [.board(4)]
             case "thread": path = [.thread(Int(env["DCAMP_SHOT_THREAD"] ?? "") ?? 11670)]
             case "shortthread": path = [.thread(230)]
@@ -256,13 +256,14 @@ struct ForumsHomeView: View {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(T("Forums")).font(.system(size: 32, weight: .heavy)).foregroundStyle(Color.dcInk)
-                    Text("\(T("Forums")): \(session.boards.count)").font(.system(size: 15)).foregroundStyle(Color.dcMuted)
+                    Text("\(T("Forums")): \(session.boards.filter(\.isCore).count)").font(.system(size: 15)).foregroundStyle(Color.dcMuted)
                 }
 
                 SummarizeBar(kind: .home)
 
                 LazyVGrid(columns: cols, spacing: 14) {
-                    ForEach(session.boards) { board in
+                    // Blog/Docs go in "Other" below, as on the web home (the server sorts by name).
+                    ForEach(session.boards.filter { !$0.isContent }) { board in
                         Button { path.append(.board(board.id)) } label: { ForumCard(board: board) }
                             .buttonStyle(.plain)
                     }
@@ -279,6 +280,11 @@ struct ForumsHomeView: View {
                         OtherCard(icon: "envelope.fill", tint: Color(red: 0.55, green: 0.36, blue: 0.86),
                                   title: T("Direct Messages"), subtitle: T("Private conversations."), badge: dmUnread)
                     }.buttonStyle(.plain)
+                    // Blog, Docs: every website article as a read-only topic (web order: after DMs).
+                    ForEach(session.boards.filter(\.isContent)) { board in
+                        Button { path.append(.board(board.id)) } label: { ForumCard(board: board) }
+                            .buttonStyle(.plain)
+                    }
                     if session.showRegions || session.showRoasters {
                         Button { path.append(.find) } label: {
                             OtherCard(icon: "map.fill", tint: Color(red: 0.20, green: 0.60, blue: 0.86),
@@ -310,6 +316,8 @@ struct ForumsHomeView: View {
 /// Board metadata → icon + tint, mirroring the web's per-forum badges.
 enum ForumStyle {
     static func icon(_ board: Board) -> String {
+        if board.kind == "blog" { return "newspaper.fill" }
+        if board.kind == "docs" { return "book.fill" }
         switch board.slug {
         case "general-forum": return "bubble.left.and.bubble.right.fill"
         case "most-popular-topics": return "flame.fill"

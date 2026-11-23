@@ -32,6 +32,10 @@ struct Person: Codable, Identifiable, Hashable {
     static func absURL(_ path: String?) -> URL? {
         guard let p = path, !p.isEmpty else { return nil }
         if p.hasPrefix("http") { return URL(string: p) }
+        // Protocol-relative (//fast.decentespresso.com/… in Blog/Docs topics): prefixing
+        // assetBase gave https://decentespresso.com//fast… → 404 (missing thumbnails,
+        // "Image unavailable").
+        if p.hasPrefix("//") { return URL(string: "https:" + p) }
         return URL(string: AppConfig.assetBase + p)
     }
 }
@@ -51,8 +55,15 @@ struct Board: Codable, Identifiable, Hashable {
     var createdAt: Int?
     var lastVisit: Int?
     var newSince: Int?
+    /// 1 for Blog/Docs: topics come from website articles, members can't start one.
+    var noNewTopics: Int?
 
     var isArchived: Bool { (archived ?? 0) != 0 }
+    /// A regular forum (the web's "core" kind; older payloads send no kind).
+    var isCore: Bool { kind == nil || kind == "core" || kind == "" }
+    /// Blog/Docs: shown under "Other" on the home page, like the web.
+    var isContent: Bool { kind == "blog" || kind == "docs" }
+    var allowsNewTopics: Bool { (noNewTopics ?? 0) == 0 && !isContent }
     var isJoined: Bool { (joined ?? 0) != 0 }
 }
 
