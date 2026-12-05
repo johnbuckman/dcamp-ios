@@ -131,13 +131,13 @@ struct ThreadDetailView: View {
                 }
             }
         }
-        .sheet(isPresented: $showFilter) {
+        .rootSheet(isPresented: $showFilter) {
             FilterSheet(onApply: {}).environment(session).environment(forumFilter)
         }
-        .sheet(item: $editingMessage) { m in
+        .rootSheet(item: $editingMessage) { m in
             ComposeView(mode: .editThread(message: m)) { _ in Task { await load() } }
         }
-        .sheet(item: $editingComment) { c in
+        .rootSheet(item: $editingComment) { c in
             ComposeView(mode: .editComment(comment: c)) { _ in Task { await load() } }
         }
         .onChange(of: scrollTick) { withAnimation { proxy.scrollTo("composer", anchor: .bottom) } }

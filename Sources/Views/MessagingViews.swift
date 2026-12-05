@@ -210,7 +210,7 @@ struct ChatView: View {
         .alert(T("Couldn’t send"), isPresented: Binding(get: { store.sendError != nil }, set: { if !$0 { store.sendError = nil } })) {
             Button(T("OK")) { store.sendError = nil }
         } message: { Text(store.sendError ?? "") }
-        .sheet(item: $editingLine) { line in
+        .rootSheet(item: $editingLine) { line in
             ComposeView(mode: .editChat(line: line)) { _ in Task { await store.reload() } }
         }
         .task { await store.start(focus: focusLine) }
@@ -271,7 +271,7 @@ struct DMListView: View {
         .background(Color.dcBg)
         .navigationTitle(T("Messages"))
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $composing, onDismiss: {
+        .rootSheet(isPresented: $composing, onDismiss: {
             if let c = pendingConvo { pendingConvo = nil; open(c) }
         }) {
             NewDMView { convoID in pendingConvo = convoID }
@@ -498,7 +498,7 @@ struct DMThreadView: View {
                 } label: { Image(systemName: "person.2") }
             }
         }
-        .sheet(isPresented: $showInvite) {
+        .rootSheet(isPresented: $showInvite) {
             PeopleSearchSheet(title: T("Invite")) { r in
                 await api.dmInvite(convoID: convoID, participantIDs: [r.id], days: 30)
                 await store.reload()

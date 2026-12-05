@@ -279,7 +279,7 @@ struct VideoBlockView: View {
             .clipShape(RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
-        .fullScreenCover(isPresented: $playing) { VideoPlayerSheet(url: url) }
+        .rootFullScreenCover(isPresented: $playing) { VideoPlayerSheet(url: url) }
     }
 }
 
@@ -361,7 +361,7 @@ struct ZoomableTrixImage: View {
             }
         }
         .id(attempt)
-        .fullScreenCover(isPresented: $showFull) { ImageZoomViewer(url: url) }
+        .rootFullScreenCover(isPresented: $showFull) { ImageZoomViewer(url: url) }
     }
 }
 
