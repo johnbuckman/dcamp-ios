@@ -100,8 +100,8 @@ struct ForumsHomeView: View {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(T("Forums")).font(.system(size: 32, weight: .heavy)).foregroundStyle(Color.dcInk)
-                        Text("\(T("Forums")): \(session.boards.filter(\.isCore).count)").font(.system(size: 15)).foregroundStyle(Color.dcMuted)
+                        Text(T("Forums")).dcFont(size: 32, weight: .heavy).foregroundStyle(Color.dcInk)
+                        Text("\(T("Forums")): \(session.boards.filter(\.isCore).count)").dcFont(size: 15).foregroundStyle(Color.dcMuted)
                     }
                     Spacer()
                     if editing {
@@ -124,9 +124,9 @@ struct ForumsHomeView: View {
                     Button { withAnimation { showHidden.toggle() } } label: {
                         HStack(spacing: 4) {
                             Text("\(T("Hidden")) (\(hiddenKeys.count))")
-                            Image(systemName: showHidden ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .semibold))
+                            Image(systemName: showHidden ? "chevron.up" : "chevron.down").dcFont(size: 11, weight: .semibold)
                         }
-                        .font(.system(size: 13, weight: .medium)).foregroundStyle(Color.dcMuted)
+                        .dcFont(size: 13, weight: .medium).foregroundStyle(Color.dcMuted)
                     }
                     .buttonStyle(.plain).padding(.top, 6)
                     if showHidden { grid(hiddenKeys, section: nil) }
@@ -134,7 +134,7 @@ struct ForumsHomeView: View {
 
                 if editing && layout.isCustomized {
                     Button(T("Reset home layout")) { confirmReset = true }
-                        .font(.system(size: 13)).foregroundStyle(Color.dcMuted)
+                        .dcFont(size: 13).foregroundStyle(Color.dcMuted)
                         .frame(maxWidth: .infinity).padding(.top, 8)
                 }
             }
@@ -151,7 +151,12 @@ struct ForumsHomeView: View {
             Button(T("Reset home layout"), role: .destructive) { withAnimation { layout.reset(); editing = false } }
             Button(T("Cancel"), role: .cancel) {}
         }
-        .task { dmUnread = await api.dmUnread(); await loadChatStat() }
+        .task {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["DCAMP_SHOT_SCREEN"] == "textsize" { return }
+            #endif
+            dmUnread = await api.dmUnread(); await loadChatStat()
+        }
         .refreshable { dmUnread = await api.dmUnread(); await loadChatStat(); await session.refresh() }
         .onDisappear { editing = false }
     }
@@ -323,7 +328,7 @@ struct UnreadPip: View {
     var onOpen: (() -> Void)? = nil
 
     private var pip: some View {
-        Text("\(count)").font(.system(size: fontSize, weight: .bold)).foregroundStyle(.white)
+        Text("\(count)").dcFont(size: fontSize, weight: .bold).foregroundStyle(.white)
             .padding(.horizontal, 6).padding(.vertical, 1)
             .background(color, in: Capsule())
     }

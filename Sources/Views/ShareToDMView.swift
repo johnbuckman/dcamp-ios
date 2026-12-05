@@ -42,12 +42,12 @@ struct ShareToDMView: View {
                     switch session.phase {
                     case .loggedIn:
                         if let error {
-                            Text(error).font(.system(size: 14)).foregroundStyle(.red)
+                            Text(error).dcFont(size: 14).foregroundStyle(.red)
                         }
                         filterField
                         Button { composingNew = true } label: {
                             Label(T("New message"), systemImage: "square.and.pencil")
-                                .font(.system(size: 15, weight: .semibold))
+                                .dcFont(size: 15, weight: .semibold)
                         }
                         .buttonStyle(.plain).foregroundStyle(Color.dcAccent)
                         convoList
@@ -67,7 +67,7 @@ struct ShareToDMView: View {
                 ToolbarItem(placement: .cancellationAction) { Button(T("Cancel")) { dismiss() } }
             }
         }
-        .sheet(isPresented: $composingNew, onDismiss: {
+        .dcSheet(isPresented: $composingNew, onDismiss: {
             if let c = newConvo { newConvo = nil; pick(c) }
         }) {
             NewDMView { convoID in newConvo = convoID }
@@ -83,10 +83,10 @@ struct ShareToDMView: View {
     private var loginPrompt: some View {
         VStack(spacing: 12) {
             Text(T("Log in to send this link"))
-                .font(.system(size: 16, weight: .bold)).foregroundStyle(Color.dcInk)
+                .dcFont(size: 16, weight: .bold).foregroundStyle(Color.dcInk)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let msg = session.errorMessage {
-                Text(msg).font(.system(size: 13)).foregroundStyle(.red)
+                Text(msg).dcFont(size: 13).foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Button {
@@ -115,9 +115,9 @@ struct ShareToDMView: View {
                 .background(Color.dcAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 2) {
                 Text(link.title.isEmpty ? link.url : link.title)
-                    .font(.system(size: 15, weight: .bold)).foregroundStyle(Color.dcInk).lineLimit(2)
+                    .dcFont(size: 15, weight: .bold).foregroundStyle(Color.dcInk).lineLimit(2)
                 Text(URL(string: link.url)?.host ?? link.url)
-                    .font(.system(size: 13)).foregroundStyle(Color.dcMuted).lineLimit(1)
+                    .dcFont(size: 13).foregroundStyle(Color.dcMuted).lineLimit(1)
             }
             Spacer(minLength: 0)
         }
@@ -126,12 +126,12 @@ struct ShareToDMView: View {
 
     private var filterField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Color.dcMuted).font(.system(size: 14))
+            Image(systemName: "magnifyingglass").foregroundStyle(Color.dcMuted).dcFont(size: 14)
             TextField(T("Filter by name"), text: $query)
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-                .font(.system(size: 15))
+                .dcFont(size: 15)
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.dcMuted) }
                     .buttonStyle(.plain)
