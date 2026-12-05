@@ -128,6 +128,16 @@ are in Claude's private memory / ask John — deliberately not in this repo.
     than the width `sizeThatFits` returned (pixel rounding), so the last item wrapped onto a row
     the height never counted — a chat line's "· 4mo ago" drew over the message text. A 1pt
     tolerance on the wrap test fixes it; keep `sizeThatFits` and `placeSubviews` using the same rule.
+15. **Mac Catalyst: a pushed screen's sheets must use `rootSheet`, not `.sheet`.** On the Mac, a
+    sheet (or popover, or full-screen cover) presented from a screen inside MainView's
+    `NavigationStack` and closed by the app (`dismiss()` / binding = false) stays on screen, still
+    attached to the window as a sheet, until the app is deactivated; the app can't be quit
+    meanwhile. Clicking outside a popover does close it, and sheets MainView presents itself (bell,
+    person card) close normally. Ruled out: the sheet's content, its `NavigationStack`/toolbar, the
+    animation, `.refreshable`, the `UINavigationController` extension, the v1.26 idle watchers.
+    `rootSheet` / `rootFullScreenCover` (RootSheet.swift) hand the presentation to MainView's
+    `RootPresenter` on the Mac and are the plain modifiers on iOS; views outside the stack (inside a
+    sheet) have no presenter and present locally. Anchored popovers (emoji picker) can't move.
 
 ---
 

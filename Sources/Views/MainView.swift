@@ -23,6 +23,7 @@ struct MainView: View {
     @State private var toastNotif: Notif?
     @State private var pendingNotifRoute: String?   // opened from the inbox sheet; pushed on dismiss
     @State private var showHelp = false
+    @State private var rootPresenter = RootPresenter()   // sheets of pushed screens on the Mac (gotcha 15)
 
     var body: some View {
         HStack(spacing: 0) {
@@ -61,6 +62,9 @@ struct MainView: View {
             PersonCardView(personID: ref.id).environment(session).environment(router)
         }
         .sheet(isPresented: $showHelp) { HelpView() }
+        // Sheets that pushed screens ask for via `rootSheet` (Mac only; see RootSheet.swift).
+        .sheet(item: rootPresenter.binding(fullScreen: false), onDismiss: { rootPresenter.didDismiss() }) { $0.content }
+        .fullScreenCover(item: rootPresenter.binding(fullScreen: true), onDismiss: { rootPresenter.didDismiss() }) { $0.content }
         .task { await startLive() }
         .onChange(of: router.threadID) { _, id in if let id { path.append(.thread(id)); router.threadID = nil } }
         .onChange(of: router.dmID) { _, id in if let id { path.append(.dm(id)); router.dmID = nil } }
@@ -89,6 +93,9 @@ struct MainView: View {
                 .dcampChrome(notifStore: notifStore, showNotifs: $showNotifs, showAccount: $showAccount)
         }
         .environment(\.dcHome, DCHomeAction(depth: path.count) { path.removeAll() })
+        // Only the stack's screens route their sheets to the top level (RootSheet.swift);
+        // sheets MainView itself presents don't inherit this and present locally.
+        .environment(rootPresenter)
     }
 
     @ViewBuilder private func destination(_ dest: Dest) -> some View {

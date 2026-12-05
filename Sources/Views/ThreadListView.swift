@@ -45,13 +45,13 @@ struct ThreadListView: View {
         // header (icon + name), so a nav title would duplicate it.
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $composing) {
+        .rootSheet(isPresented: $composing) {
             ComposeView(mode: .newThread(board: board)) { newID in
                 Task { await load(reset: true) }
                 path.append(.thread(newID))
             }
         }
-        .sheet(isPresented: $showFilter) {
+        .rootSheet(isPresented: $showFilter) {
             FilterSheet(onApply: { Task { await load(reset: true) } })
                 .environment(session).environment(forumFilter)
         }
