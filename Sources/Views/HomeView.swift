@@ -151,7 +151,12 @@ struct ForumsHomeView: View {
             Button(T("Reset home layout"), role: .destructive) { withAnimation { layout.reset(); editing = false } }
             Button(T("Cancel"), role: .cancel) {}
         }
-        .task { dmUnread = await api.dmUnread(); await loadChatStat() }
+        .task {
+            #if DEBUG
+            if ThreadReadingFixture.mode != nil { return }
+            #endif
+            dmUnread = await api.dmUnread(); await loadChatStat()
+        }
         .refreshable { dmUnread = await api.dmUnread(); await loadChatStat(); await session.refresh() }
         .onDisappear { editing = false }
     }

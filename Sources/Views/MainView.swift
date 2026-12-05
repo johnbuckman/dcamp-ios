@@ -129,6 +129,12 @@ struct MainView: View {
     }
 
     private func startLive() async {
+        #if DEBUG
+        if ThreadReadingFixture.mode != nil {
+            path = [.thread(ThreadReadingFixture.messageID)]
+            return
+        }
+        #endif
         strings.lang = session.lang
         await strings.load()
         notifStore.start()
