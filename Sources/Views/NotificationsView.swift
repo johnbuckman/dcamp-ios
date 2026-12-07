@@ -179,6 +179,12 @@ struct NotifRow: View {
 
 /// Cheap HTML→text for notification previews.
 enum PlainText {
+    /// Whether composer HTML has anything to post: text, or an image / attachment on
+    /// its own (a photo with no caption is a real post, as on the web).
+    static func hasContent(_ html: String) -> Bool {
+        !strip(html).isEmpty || html.contains("<img") || html.contains("data-trix-attachment")
+    }
+
     static func strip(_ html: String) -> String {
         var s = html.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
         return collapse(Inline.decodeEntities(s))
