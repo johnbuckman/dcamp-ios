@@ -67,6 +67,21 @@ actor BookmarkFixtureServer {
                                        commentCount: count, body: "<p>A post for testing the bookmark menu.</p>", author: BookmarkFixture.author),
                 comments: collapsed ? Array(comments.prefix(5)) + Array(comments.suffix(5)) : comments,
                 collapsed: collapsed ? 1 : 0, total: count, head: 5, tail: 5))
+        case "dm_thread":
+            // A 100-message conversation, paged like the server: the newest `limit`,
+            // or with bca/bid the `limit` before that message (DM history paging).
+            let all = (1...100).map { i in
+                DMMessage(id: i, body: "<p>DM \(i): conversation history.</p>", createdAt: 1_790_000_000 + i * 60,
+                          mine: i % 2, sender: i % 2 == 1 ? BookmarkFixture.author : Person(id: -6, name: "Other member", initials: "OM"))
+            }
+            let limit = Int(params["limit"] ?? "") ?? 40
+            var older = all
+            if let ca = Int(params["bca"] ?? ""), let bid = Int(params["bid"] ?? "") {
+                older = all.filter { ($0.createdAt ?? 0) < ca || (($0.createdAt ?? 0) == ca && $0.id < bid) }
+            }
+            let page = Array(older.suffix(limit))
+            return try encoder.encode(DMThread(ok: true, id: 7, members: [BookmarkFixture.author, Person(id: -6, name: "Other member")],
+                                               messages: page, hasMore: older.count > page.count ? 1 : 0, maxId: 100))
         default:
             throw failure()
         }

@@ -413,23 +413,63 @@ struct DMConversationRow: View {
 @Observable
 final class DMThreadStore {
     var thread = DMThread()
+    /// More history before the oldest message loaded (the first load's `has_more`,
+    /// then each older page's). Polls only refresh the newest window.
+    private(set) var hasOlder = false
+    private(set) var loadingOlder = false
     private var convoID = 0
     private let api = DcampAPI.shared
     private let realtime: RealtimeService = PollingRealtime()
 
     func start(convoID: Int) async {
         self.convoID = convoID
-        await reload()
+        if let t = try? await api.dmThread(convoID: convoID) {
+            thread = t
+            hasOlder = (t.hasMore ?? 0) != 0
+        }
         realtime.start(interval: 6) { [weak self] in await self?.pollTick() ?? false }
     }
     func stop() { realtime.stop() }
-    func reload() async { if let t = try? await api.dmThread(convoID: convoID) { thread = t } }
+    func reload() async { if let t = try? await api.dmThread(convoID: convoID) { apply(t) } }
     /// A timed refresh: tells the server how idle we are; true when a new message came in.
     private func pollTick() async -> Bool {
         let before = thread.maxId ?? thread.messages.last?.id
         guard let t = try? await api.dmThread(convoID: convoID, idle: UserActivity.idleSeconds) else { return false }
-        thread = t
+        apply(t)
         return (t.maxId ?? t.messages.last?.id) != before
+    }
+
+    /// Take a fresh newest window without dropping the history paged in above it.
+    private func apply(_ window: DMThread) {
+        let merged = Self.merge(loaded: thread.messages, window: window.messages)
+        if merged.dropped { hasOlder = (window.hasMore ?? 0) != 0 }
+        thread = window
+        thread.messages = merged.messages
+    }
+
+    /// The loaded messages before the new window, then the window (server order; ids
+    /// can run backwards in time, so never sort, gotcha 13). With no overlap (more
+    /// than a window's worth arrived at once) there would be a gap: keep the window only.
+    static func merge(loaded: [DMMessage], window: [DMMessage]) -> (messages: [DMMessage], dropped: Bool) {
+        let ids = Set(window.map(\.id))
+        guard let firstShared = loaded.firstIndex(where: { ids.contains($0.id) }) else {
+            return (window, !loaded.isEmpty)
+        }
+        return (Array(loaded[..<firstShared]) + window, false)
+    }
+
+    /// Page in the next older batch above the oldest message. Returns whether any came.
+    @discardableResult
+    func loadOlder() async -> Bool {
+        guard hasOlder, !loadingOlder, let oldest = thread.messages.first, let ca = oldest.createdAt else { return false }
+        loadingOlder = true
+        defer { loadingOlder = false }
+        guard let page = try? await api.dmThread(convoID: convoID, before: (ca, oldest.id)) else { return false }
+        hasOlder = (page.hasMore ?? 0) != 0
+        let have = Set(thread.messages.map(\.id))
+        let older = page.messages.filter { !have.contains($0.id) }
+        thread.messages.insert(contentsOf: older, at: 0)
+        return !older.isEmpty
     }
     var sendError: String?
     func send(html: String) async -> Bool {
@@ -442,7 +482,11 @@ final class DMThreadStore {
 
 struct DMThreadView: View {
     let convoID: Int
+    /// Open at this message (a search result), paging history in until it's loaded.
+    var focusMessage: Int? = nil
     @State private var store = DMThreadStore()
+    @State private var topID: Int?           // the topmost visible message (scroll position)
+    @State private var flashID: Int?         // the search result, highlighted briefly
     @State private var showInvite = false
     @State private var didInitialScroll = false
     // Owned as @State so it survives the 6s poll re-renders (see ChatView) — else a
@@ -458,23 +502,56 @@ struct DMThreadView: View {
                     // loops forever placing subviews (100% CPU update storm) once the
                     // thread overflows the viewport — ChatView's VStack+anchor works.
                     VStack(spacing: 10) {
+                        if store.loadingOlder {
+                            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 4)
+                        }
                         ForEach(store.thread.messages) { m in
-                            DMBubble(message: m, showSender: store.thread.members.count > 2).id(m.id)
+                            DMBubble(message: m, showSender: store.thread.members.count > 2)
+                                .background(flashID == m.id ? Color.dcAccent.opacity(0.15) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 14))
+                                .animation(.easeOut(duration: 0.6), value: flashID)
+                                .id(m.id)
                         }
                     }
+                    .scrollTargetLayout()
                     .padding(16)
                     .dcColumn()
                 }
+                .scrollPosition(id: $topID, anchor: .top)
                 // Open directly at the most recent message (no visible scroll from
                 // the top); only animate to the bottom for NEW messages after that.
                 .defaultScrollAnchor(.bottom)
-                .onChange(of: store.thread.messages.count) {
+                // Follow new messages at the END only: paging history in at the top
+                // changes the count too, and must not yank the view to the bottom.
+                .onChange(of: store.thread.messages.last?.id) {
                     guard let last = store.thread.messages.last else { return }
                     if didInitialScroll {
                         withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
                     } else {
                         didInitialScroll = true      // first fill: already at the bottom via the anchor
                     }
+                }
+                // Scrolled to the top: page in older messages, keeping the same message
+                // at the top so the view doesn't jump (like the web's loadOlder).
+                .onChange(of: topID) { _, id in
+                    guard let id, focusMessage == nil || flashID != nil,
+                          store.thread.messages.prefix(2).contains(where: { $0.id == id }) else { return }
+                    Task {
+                        if await store.loadOlder() { topID = id }
+                    }
+                }
+                .task(id: store.thread.messages.isEmpty) {
+                    // A search result: page back until its message is loaded, then show it.
+                    guard let target = focusMessage, !store.thread.messages.isEmpty, flashID == nil else { return }
+                    while !store.thread.messages.contains(where: { $0.id == target }), store.hasOlder {
+                        guard await store.loadOlder() else { break }
+                    }
+                    guard store.thread.messages.contains(where: { $0.id == target }) else { flashID = -1; return }
+                    try? await Task.sleep(for: .milliseconds(100))
+                    proxy.scrollTo(target, anchor: .center)
+                    flashID = target
+                    try? await Task.sleep(for: .seconds(2))
+                    flashID = -1        // done: the highlight fades; -1 also lets top-paging run
                 }
             }
             InlineComposer(placeholder: T("Write a direct message… (rich text, @mention)"), model: composerModel, draftKey: "dm:\(convoID)") { html in

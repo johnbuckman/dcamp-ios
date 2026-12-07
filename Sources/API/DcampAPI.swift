@@ -201,9 +201,13 @@ actor DcampAPI {
     /// `idle` = seconds since the user last touched the app (nil on an explicit open):
     /// the server only treats a fresh-enough read as "reading DMs now", which is what
     /// starts its Basecamp ping syncs.
-    func dmThread(convoID: Int, limit: Int = 40, idle: Int? = nil) async throws -> DMThread {
+    /// `before`: page in the messages older than this one (the web's bca/bid keyset
+    /// cursor: created_at + id of the oldest message loaded so far).
+    func dmThread(convoID: Int, limit: Int = 40, idle: Int? = nil,
+                  before: (createdAt: Int, id: Int)? = nil) async throws -> DMThread {
         var p = ["id": String(convoID), "limit": String(limit)]
         if let idle { p["idle"] = String(idle) }
+        if let before { p["bca"] = String(before.createdAt); p["bid"] = String(before.id) }
         return try await call("dm_thread", p)
     }
 

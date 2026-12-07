@@ -491,6 +491,19 @@ enum DcampRoute {
         return nil
     }
 
+    /// The message a DM route points at: "#/pings/12?m=345" (search results).
+    static func dmMessageID(from route: String?) -> Int? {
+        guard dmID(from: route) != nil, let route, let r = route.range(of: "m=") else { return nil }
+        return Int(route[r.upperBound...].prefix { $0.isNumber })
+    }
+
+    /// Where a DM route leads: the conversation, at one message if it names one.
+    static func dmDest(from route: String?) -> Dest? {
+        guard let id = dmID(from: route) else { return nil }
+        if let m = dmMessageID(from: route) { return .dmAt(id, m) }
+        return .dm(id)
+    }
+
     /// A Chat Room route: "#/chat", "/chat?m=123" (summary citations, notifications,
     /// "Link to this") or the clean "/dcamp/chat".
     static func isChat(_ route: String?) -> Bool {
