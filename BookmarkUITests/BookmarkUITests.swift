@@ -8,6 +8,38 @@ final class BookmarkUITests: XCTestCase {
         add(attachment)
     }
 
+    /// Open a ⋯ menu and wait until it takes taps. A UIKit menu ignores touches while its
+    /// open animation runs, but XCUITest already reports the items as existing (and
+    /// hittable), so tapping one right away was sometimes lost and the menu stayed open,
+    /// covering the screen. Wait for the item to stop moving first.
+    private func openMenu(_ menu: XCUIElement, showing item: XCUIElement) {
+        XCTAssertTrue(waitUntil(timeout: 10) { menu.isHittable }, "⋯ menu button never became tappable")
+        menu.tap()
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        var last = CGRect.null
+        XCTAssertTrue(waitUntil(timeout: 5) {
+            let frame = item.frame
+            defer { last = frame }
+            return item.isHittable && frame == last
+        }, "menu kept animating")
+    }
+
+    /// Choose a menu item and check the choice registered: the menu closes.
+    private func choose(_ item: XCUIElement) {
+        item.tap()
+        XCTAssertTrue(item.waitForNonExistence(timeout: 5), "menu stayed open: the tap on “\(item.label)” was lost")
+    }
+
+    /// Poll `condition` every 0.2s until it holds or the timeout passes.
+    private func waitUntil(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        } while Date() < deadline
+        return condition()
+    }
+
     private func launch(_ mode: String = "populated", screen: String = "bookmarks") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DCAMP_BOOKMARKS_TEST"] = mode
@@ -72,18 +104,12 @@ final class BookmarkUITests: XCTestCase {
         let app = launch(screen: "thread")
         let menu = app.buttons["message-actions"]
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
-        menu.tap()
-        let remove = app.buttons["Remove bookmark"].firstMatch
-        XCTAssertTrue(remove.waitForExistence(timeout: 5))
-        remove.tap()
-        menu.tap()
-        let save = app.buttons["Bookmark"].firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 5))
-        save.tap()
-        let menuReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: menu)
-        XCTAssertEqual(XCTWaiter.wait(for: [menuReady], timeout: 10), .completed)
-        menu.tap()
-        XCTAssertTrue(app.buttons["Remove bookmark"].firstMatch.waitForExistence(timeout: 5))
+        let remove = app.buttons["Remove bookmark"].firstMatch, save = app.buttons["Bookmark"].firstMatch
+        openMenu(menu, showing: remove)
+        choose(remove)
+        openMenu(menu, showing: save)
+        choose(save)
+        openMenu(menu, showing: remove)
     }
 
     func testNextTopicDropsTheOriginalBookmarkCommentAnchor() {
@@ -121,16 +147,12 @@ final class BookmarkUITests: XCTestCase {
             if menu.isHittable { break }
             app.scrollViews.firstMatch.swipeUp()
         }
-        menu.tap()
-        let save = app.buttons["Bookmark"].firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 5))
-        save.tap()
-        menu.tap()
-        let remove = app.buttons["Remove bookmark"].firstMatch
-        XCTAssertTrue(remove.waitForExistence(timeout: 5))
-        remove.tap()
-        menu.tap()
-        XCTAssertTrue(app.buttons["Bookmark"].firstMatch.waitForExistence(timeout: 5))
+        let save = app.buttons["Bookmark"].firstMatch, remove = app.buttons["Remove bookmark"].firstMatch
+        openMenu(menu, showing: save)
+        choose(save)
+        openMenu(menu, showing: remove)
+        choose(remove)
+        openMenu(menu, showing: save)
     }
 
     func testLoadErrorIsNotShownAsAnEmptyList() {
