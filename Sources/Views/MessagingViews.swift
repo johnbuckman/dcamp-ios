@@ -574,13 +574,6 @@ struct DMThreadView: View {
                         didInitialScroll = true      // first fill: already at the bottom via the anchor
                     }
                 }
-                // Scrolled to the top: page in older messages, keeping the same message
-                // at the top so the view doesn't jump (like the web's loadOlder).
-                // Scrolled to the top: page in older messages and put the reader back on
-                // the message that was first, so the view doesn't jump (dcamp.js loadOlder).
-                // No scrollPosition(id:) binding: on iOS 17 it didn't hold the place when rows
-                // were inserted above and overrode the correction, so the page showed its own
-                // first rows, which read as "at the top" again and cascaded to message 1.
                 // At the top and not already loading: page in older messages, then put
                 // the reader back on the message that was first so the view doesn't jump
                 // (dcamp.js loadOlder). Keyed on both flags so reaching the top again while
