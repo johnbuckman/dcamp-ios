@@ -26,6 +26,7 @@ struct SearchView: View {
     @State private var derekLoading = false
     @State private var derekTask: Task<Void, Never>?
     @State private var showHelp = false
+    @State private var searchActive = false     // the search field has focus
 
     private let api = DcampAPI.shared
     // NB: the server's DM search facet key is "pings" (not "dms").
@@ -104,7 +105,14 @@ struct SearchView: View {
         .scrollContentBackground(.hidden)
         .background(Color.dcBg)
         .overlay { emptyState }
-        .searchable(text: $query, prompt: Text(T("Search dcamp")))
+        .searchable(text: $query, isPresented: $searchActive, prompt: Text(T("Search dcamp")))
+        .task {
+            // Opened from the search button: put the cursor in the field, like the web.
+            // (A short wait: activating it mid-push is ignored.)
+            guard query.isEmpty else { return }
+            try? await Task.sleep(for: .milliseconds(400))
+            searchActive = true
+        }
         .onChange(of: query) { _, q in schedule(q); derekAnswer = nil; derekTask?.cancel(); derekLoading = false }
         .navigationTitle(T("Search"))
         .navigationBarTitleDisplayMode(.inline)

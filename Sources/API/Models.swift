@@ -288,12 +288,27 @@ struct PreAnswer: Codable {
     var has: Bool { (hasAnswer ?? 0) != 0 || (answer?.isEmpty == false) }
 }
 
-struct OfftopicSuggest: Codable {
+struct OfftopicSuggest: Decodable {
     var ok: Bool?
-    var offtopic: Int?
-    var title: String?         // suggested new-thread title
+    var suggested = false      // `offtopic`: the web only tests truthiness, so accept true or 1
+    var subject: String?       // suggested new-thread title
     var reason: String?
-    var suggested: Bool { (offtopic ?? 0) != 0 }
+
+    init() {}
+    private enum CodingKeys: String, CodingKey { case ok, offtopic, subject, reason }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try? c.decodeIfPresent(Bool.self, forKey: .ok)
+        if let b = try? c.decodeIfPresent(Bool.self, forKey: .offtopic) { suggested = b }
+        else if let n = try? c.decodeIfPresent(Int.self, forKey: .offtopic) { suggested = n != 0 }
+        subject = try? c.decodeIfPresent(String.self, forKey: .subject)
+        reason = try? c.decodeIfPresent(String.self, forKey: .reason)
+    }
+}
+
+struct OfftopicMoveResult: Codable {
+    var ok: Bool?
+    var newMessageId: Int?
 }
 
 struct DerekStart: Codable {

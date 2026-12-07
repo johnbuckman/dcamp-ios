@@ -189,7 +189,7 @@ struct EmailSummariesView: View {
 
     private var sourceOptions: [(String, String)] {
         // The 4 forums (by id) plus the Chat Room, mirroring the web.
-        session.boards.filter { $0.kind == nil || $0.kind == "forum" }.map { (String($0.id), $0.name) } + [("chat", T("Chat Room"))]
+        session.boards.filter(\.isCore).map { (String($0.id), $0.name) } + [("chat", T("Chat Room"))]
     }
     private var sourcesCSV: String { selectedSources.sorted().joined(separator: ",") }
 

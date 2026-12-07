@@ -55,12 +55,12 @@ extension DcampAPI {
     func preAnswer(subject: String, body: String) async -> PreAnswer {
         (try? await call("pre_answer", ["subject": subject, "body": body])) ?? PreAnswer()
     }
+    // Same params as the web (dcamp.js maybeOffTopic): `comment_id`, and the suggested subject on move.
     func offtopicSuggest(commentID: Int) async -> OfftopicSuggest {
-        (try? await call("offtopic_suggest", ["id": String(commentID)])) ?? OfftopicSuggest()
+        (try? await call("offtopic_suggest", ["comment_id": String(commentID)])) ?? OfftopicSuggest()
     }
-    func offtopicMove(commentID: Int) async -> CreateResult {
-        let r: CreateResult? = try? await call("offtopic_move", ["id": String(commentID)])
-        return r ?? CreateResult()
+    func offtopicMove(commentID: Int, subject: String) async -> OfftopicMoveResult {
+        (try? await call("offtopic_move", ["comment_id": String(commentID), "subject": subject])) ?? OfftopicMoveResult()
     }
     func derekSearchStart(_ query: String) async -> DerekStart {
         (try? await call("derek_search_start", ["q": query])) ?? DerekStart()

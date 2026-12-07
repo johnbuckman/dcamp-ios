@@ -107,11 +107,12 @@ struct MainView: View {
                 .navigationDestination(for: Dest.self) { dest in
                     destination(dest).dcWideBack().modifier(DCTextSizePreference())
                         .toolbar {
+                            if dest != .search { ToolbarItem(placement: .topBarTrailing) { searchButton } }
                             ToolbarItem(placement: .topBarTrailing) { bookmarksButton }
                         }
                 }
                 .dcampChrome(notifStore: notifStore, showNotifs: $showNotifs, showAccount: $showAccount,
-                             showBookmarks: $showBookmarks)
+                             showBookmarks: $showBookmarks, openSearch: openSearch)
         }
         .environment(\.dcHome, DCHomeAction(depth: path.count) { path.removeAll() })
         // Only the stack's screens route their sheets to the top level (RootSheet.swift);
@@ -139,6 +140,17 @@ struct MainView: View {
 
     private var personSheet: Binding<PersonRef?> {
         Binding(get: { router.personID.map(PersonRef.init) }, set: { router.personID = $0?.id })
+    }
+
+    /// Search, as in the web's top bar (index.html `#search-link`). Never stacks a second Search screen.
+    private func openSearch() { if path.last != .search { path.append(.search) } }
+
+    private var searchButton: some View {
+        Button(action: openSearch) {
+            Image(systemName: "magnifyingglass").frame(width: 36, height: 36).contentShape(Rectangle())
+        }
+        .accessibilityLabel(T("Search"))
+        .accessibilityIdentifier("open-search")
     }
 
     private var bookmarksButton: some View {
@@ -250,6 +262,7 @@ private struct DcampChrome: ViewModifier {
     @Binding var showNotifs: Bool
     @Binding var showAccount: Bool
     @Binding var showBookmarks: Bool
+    let openSearch: () -> Void
     @Environment(SessionStore.self) private var session
 
     func body(content: Content) -> some View {
@@ -270,6 +283,13 @@ private struct DcampChrome: ViewModifier {
                 Text("dcamp").dcFont(size: 18, weight: .heavy).foregroundStyle(Color.dcInk)
             }
             Spacer()
+            Button(action: openSearch) {
+                Image(systemName: "magnifyingglass").font(.system(size: 18))
+                    .foregroundStyle(Color.dcInkSoft).frame(width: 36, height: 36).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(T("Search"))
+            .accessibilityIdentifier("open-search")
             NotificationsBell(count: notifStore.unread) { showNotifs = true }
             Button { showBookmarks = true } label: {
                 Image(systemName: "bookmark").font(.system(size: 18))
@@ -291,9 +311,9 @@ private struct DcampChrome: ViewModifier {
 
 private extension View {
     func dcampChrome(notifStore: NotificationsStore, showNotifs: Binding<Bool>, showAccount: Binding<Bool>,
-                     showBookmarks: Binding<Bool>) -> some View {
+                     showBookmarks: Binding<Bool>, openSearch: @escaping () -> Void) -> some View {
         modifier(DcampChrome(notifStore: notifStore, showNotifs: showNotifs, showAccount: showAccount,
-                             showBookmarks: showBookmarks))
+                             showBookmarks: showBookmarks, openSearch: openSearch))
     }
 }
 

@@ -38,7 +38,7 @@ struct ThreadDetailView: View {
     @State private var prevComposerHeight: CGFloat = 9999   // start high so the initial load never counts as growth
     @State private var pendingDeleteMessage: MessageDetail?
     @State private var pendingDeleteComment: Comment?
-    @State private var offtopicCommentID: Int?
+    @State private var offtopic: (commentID: Int, subject: String)?
     @State private var showOfftopic = false
     @State private var composeError: String?
     @State private var bookmarkError: String?
@@ -209,9 +209,15 @@ struct ThreadDetailView: View {
             Button(T("Cancel"), role: .cancel) { pendingDeleteComment = nil }
         } message: { Text(T("This can’t be undone.")) }
         .confirmationDialog(T("Move to its own thread?"), isPresented: $showOfftopic, titleVisibility: .visible) {
-            Button(T("Move it")) { if let cid = offtopicCommentID { moveOfftopic(cid) } }
+            Button(T("Move it")) { if let o = offtopic { moveOfftopic(o.commentID, subject: o.subject) } }
             Button(T("Keep it here"), role: .cancel) {}
-        } message: { Text(T("This comment looks like it’s about something else. Move it to its own thread?")) }
+        } message: {
+            if let s = offtopic?.subject, !s.isEmpty {
+                Text(T("This comment looks like it’s about something else. Move it to its own thread?") + "\n\n" + T("New thread") + ": “" + s + "”")
+            } else {
+                Text(T("This comment looks like it’s about something else. Move it to its own thread?"))
+            }
+        }
         .task(id: currentID) {
             entryPosition = nil
             await load()
@@ -361,7 +367,7 @@ struct ThreadDetailView: View {
                     do {
                         let r = try await api.createComment(messageID: currentID, bodyHTML: html)
                         await load()
-                        if let cid = r.id { await checkOfftopic(commentID: cid) }
+                        if session.offtopicOn, let cid = r.id { await checkOfftopic(commentID: cid) }
                         return true
                     } catch {
                         composeError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription
@@ -447,15 +453,15 @@ struct ThreadDetailView: View {
     private func setStatus(_ status: String, for id: Int) { Task { await api.messageSetStatus(id: id, status: status); await load() } }
     private func pin(_ m: MessageDetail) { Task { await api.messagePin(id: m.id, pinned: m.pinned != 1); await load() } }
     /// After a comment posts, ask the server whether it reads as off-topic; if so
-    /// offer to split it into its own thread (matches the web's always-on auto-triage).
+    /// offer to split it into its own thread. Only when the server has it on (`offtopic_on`), like the web.
     private func checkOfftopic(commentID: Int) async {
         let s = await api.offtopicSuggest(commentID: commentID)
-        if s.suggested { offtopicCommentID = commentID; showOfftopic = true }
+        if s.suggested { offtopic = (commentID, s.subject ?? ""); showOfftopic = true }
     }
-    private func moveOfftopic(_ cid: Int) {
+    private func moveOfftopic(_ cid: Int, subject: String) {
         Task {
-            let r = await api.offtopicMove(commentID: cid)
-            if let newID = r.id { message = nil; resetCollapse(); currentID = newID }   // navigate to the new thread in place
+            let r = await api.offtopicMove(commentID: cid, subject: subject)
+            if let newID = r.newMessageId { message = nil; resetCollapse(); currentID = newID }   // navigate to the new thread in place
             else { await load() }
         }
     }
