@@ -218,8 +218,18 @@ struct SearchView: View {
 
     // MARK: search + routing
 
+    /// The query as the server reads it. macOS (and iOS) smart punctuation turns a typed
+    /// `"` into “ ”, which the server's `"exact phrase"` operator doesn't recognise, so a
+    /// quoted search silently ran as loose words. A browser field never substitutes.
+    static func serverQuery(_ q: String) -> String {
+        q.replacingOccurrences(of: "[“”„‟″]", with: "\"", options: .regularExpression)
+    }
+    /// Words to highlight: the search operators (`+word -word "phrase" word*`) stripped,
+    /// like dcamp.js.
     private var queryTerms: [String] {
-        query.lowercased().split(whereSeparator: { $0 == " " }).map(String.init).filter { $0.count >= 2 }
+        Self.serverQuery(query).lowercased()
+            .replacingOccurrences(of: "[+\\-\"*()~<>]", with: " ", options: .regularExpression)
+            .split(whereSeparator: \.isWhitespace).map(String.init).filter { $0.count >= 2 }
     }
     private func isExpert(_ id: Int) -> Bool { (response.experts ?? []).contains(id) }
 
@@ -231,7 +241,7 @@ struct SearchView: View {
             if Task.isCancelled { return }
             searching = true; defer { searching = false }
             let t = types.isEmpty ? "messages,comments,chat,pings" : types.joined(separator: ",")
-            if let r = try? await api.search(q, types: t, years: years) { response = r; selectedForum = nil; showAllPeople = false }
+            if let r = try? await api.search(Self.serverQuery(q), types: t, years: years) { response = r; selectedForum = nil; showAllPeople = false }
         }
     }
 
