@@ -60,3 +60,31 @@ targets:
         INFOPLIST_FILE: ShareExtension/Info.plist
         APPLICATION_EXTENSION_API_ONLY: YES
         ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+  # XCUITest target — the tests skip unless DCAMP_TEST_EMAIL/_PW/_THREAD are set
+  # (they drive a real login against a real server; see UITests/ComposerMentionUITests.swift).
+  DcampUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Dcamp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.decentespresso.dcamp.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Dcamp
+
+schemes:
+  Dcamp:
+    build:
+      targets:
+        Dcamp: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - DcampUITests

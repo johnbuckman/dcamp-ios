@@ -84,8 +84,8 @@
   }
   window.addEventListener("resize", fitEditor);
   editorEl.addEventListener("trix-initialize", function () { post({ type: "ready" }); buildToolbar(); fitEditor(); post({ type: "change", html: input.value, length: 0, height: contentHeight() }); });
-  // Report editor focus so the Catalyst key monitor knows when to intercept
-  // delete-word/line keys (and stops when focus leaves the editor).
+  // Report focus/blur to Swift: the Catalyst key monitor intercepts delete-word/line
+  // keys only while focused, and the thread scrolls the focused composer above the keyboard.
   editorEl.addEventListener("focus", function () { post({ type: "focus", on: true }); });
   editorEl.addEventListener("blur", function () { post({ type: "focus", on: false }); });
 
