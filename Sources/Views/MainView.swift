@@ -50,18 +50,18 @@ struct MainView: View {
             Task { try? await Task.sleep(nanoseconds: 4_000_000_000); if toastNotif?.id == id { toastNotif = nil } }
         }
         // Settings is a full-screen page (like the web), not a small window overlay.
-        .fullScreenCover(isPresented: $showAccount) { SettingsView().environment(session).environment(router) }
-        .sheet(isPresented: $showNotifs, onDismiss: {
+        .dcFullScreenCover(isPresented: $showAccount) { SettingsView().environment(session).environment(router) }
+        .dcSheet(isPresented: $showNotifs, onDismiss: {
             // push AFTER the sheet is gone (pushing mid-dismiss is dropped — gotcha 7)
             if let r = pendingNotifRoute { pendingNotifRoute = nil; openRoute(r) }
         }) {
             NotificationsView(store: notifStore) { pendingNotifRoute = $0 }
                 .environment(session).environment(router)
         }
-        .sheet(item: personSheet) { ref in
+        .dcSheet(item: personSheet) { ref in
             PersonCardView(personID: ref.id).environment(session).environment(router)
         }
-        .sheet(isPresented: $showHelp) { HelpView() }
+        .dcSheet(isPresented: $showHelp) { HelpView() }
         // Sheets that pushed screens ask for via `rootSheet` (Mac only; see RootSheet.swift).
         .sheet(item: rootPresenter.binding(fullScreen: false), onDismiss: { rootPresenter.didDismiss() }) { $0.content }
         .fullScreenCover(item: rootPresenter.binding(fullScreen: true), onDismiss: { rootPresenter.didDismiss() }) { $0.content }
@@ -88,7 +88,7 @@ struct MainView: View {
         NavigationStack(path: $path) {
             ForumsHomeView(path: $path)
                 .navigationDestination(for: Dest.self) { dest in
-                    destination(dest).dcWideBack()
+                    destination(dest).dcWideBack().modifier(DCTextSizePreference())
                 }
                 .dcampChrome(notifStore: notifStore, showNotifs: $showNotifs, showAccount: $showAccount)
         }
@@ -136,6 +136,12 @@ struct MainView: View {
     }
 
     private func startLive() async {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["DCAMP_SHOT_SCREEN"] == "textsize" {
+            showAccount = true
+            return
+        }
+        #endif
         strings.lang = session.lang
         await strings.load()
         notifStore.start()
@@ -198,12 +204,14 @@ private struct DcampChrome: ViewModifier {
         HStack(spacing: 10) {
             HStack(spacing: 7) {
                 Image("DcampMark").resizable().aspectRatio(contentMode: .fit).frame(height: 22)
-                Text("dcamp").font(.system(size: 18, weight: .heavy)).foregroundStyle(Color.dcInk)
+                Text("dcamp").dcFont(size: 18, weight: .heavy).foregroundStyle(Color.dcInk)
             }
             Spacer()
             NotificationsBell(count: notifStore.unread) { showNotifs = true }
             Button { showAccount = true } label: { Avatar(person: session.me, size: 28) }
                 .buttonStyle(.plain)
+                .accessibilityLabel(T("My settings"))
+                .accessibilityIdentifier("open-settings")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -317,18 +325,18 @@ struct ForumCard: View {
                 .frame(width: 38, height: 38)
                 .background(ForumStyle.tint(board), in: RoundedRectangle(cornerRadius: 10))
             HStack(spacing: 6) {
-                Text(T(board.name)).font(.system(size: 19, weight: .bold)).foregroundStyle(Color.dcInk)
+                Text(T(board.name)).dcFont(size: 19, weight: .bold).foregroundStyle(Color.dcInk)
                 // Unread pip: new threads since this member's last visit (web `p.new_since`).
                 if let ns = board.newSince, ns > 0 {
                     UnreadPip(count: ns, onMarkRead: onMarkRead, onOpen: onOpen)
                 }
             }
             if let d = board.description, !d.isEmpty {
-                Text(T(d)).font(.system(size: 15)).foregroundStyle(Color.dcInkSoft)
+                Text(T(d)).dcFont(size: 15).foregroundStyle(Color.dcInkSoft)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let n = board.messageCount {
-                Text("\(T("Messages")): \(n)").font(.system(size: 14)).foregroundStyle(Color.dcMuted).padding(.top, 2)
+                Text("\(T("Messages")): \(n)").dcFont(size: 14).foregroundStyle(Color.dcMuted).padding(.top, 2)
             }
         }
         .frame(maxWidth: .infinity, minHeight: 180, maxHeight: .infinity, alignment: .topLeading)
@@ -354,9 +362,9 @@ struct OtherCard: View {
                     UnreadPip(count: badge, color: .red, fontSize: 13, onMarkRead: onMarkRead, onOpen: onOpen)
                 }
             }
-            Text(title).font(.system(size: 19, weight: .bold)).foregroundStyle(Color.dcInk)
-            Text(subtitle).font(.system(size: 15)).foregroundStyle(Color.dcInkSoft)
-            if let stat { Text(stat).font(.system(size: 14)).foregroundStyle(Color.dcMuted).padding(.top, 2) }
+            Text(title).dcFont(size: 19, weight: .bold).foregroundStyle(Color.dcInk)
+            Text(subtitle).dcFont(size: 15).foregroundStyle(Color.dcInkSoft)
+            if let stat { Text(stat).dcFont(size: 14).foregroundStyle(Color.dcMuted).padding(.top, 2) }
         }
         .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity, alignment: .topLeading)
         .dcCard()
@@ -374,8 +382,8 @@ struct NotifToast: View {
                 if notif.actor != nil { Avatar(person: notif.actor, size: 32) }
                 else { Image(systemName: notif.icon).foregroundStyle(Color.dcAccent).frame(width: 32) }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(notif.actor?.name ?? "dcamp").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.dcInk)
-                    Text(notifKindLabel(notif)).font(.system(size: 13)).foregroundStyle(Color.dcInkSoft).lineLimit(1)
+                    Text(notif.actor?.name ?? "dcamp").dcFont(size: 14, weight: .bold).foregroundStyle(Color.dcInk)
+                    Text(notifKindLabel(notif)).dcFont(size: 13).foregroundStyle(Color.dcInkSoft).lineLimit(1)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(Color.dcMuted)

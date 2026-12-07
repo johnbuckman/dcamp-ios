@@ -209,7 +209,7 @@ struct TrixTableView: View {
                     HStack(spacing: 0) {
                         ForEach(0..<cols, id: \.self) { c in
                             Text(c < row.count ? row[c] : AttributedString(""))
-                                .font(r == 0 ? .system(size: 14, weight: .bold) : .system(size: 14))
+                                .dcFont(size: 14, weight: r == 0 ? .bold : .regular)
                                 .frame(minWidth: 90, maxWidth: 240, alignment: .leading)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .padding(.horizontal, 10).padding(.vertical, 7)

@@ -8,7 +8,8 @@ import SwiftUI
 //
 // `rootSheet` / `rootFullScreenCover` are drop-in replacements for `.sheet` /
 // `.fullScreenCover` on pushed screens. On the Mac they hand the presentation to
-// MainView's `RootPresenter`; on iPhone and iPad they are the plain modifiers.
+// MainView's `RootPresenter`; on iPhone and iPad they are `dcSheet` / `dcFullScreenCover`.
+// Either way the content gets the text-size preference (DCTextSizePreference).
 
 /// The one presentation MainView shows on behalf of a pushed screen.
 @MainActor @Observable
@@ -63,18 +64,18 @@ extension View {
                                   @ViewBuilder content: @escaping () -> Content) -> some View {
         #if targetEnvironment(macCatalyst)
         modifier(RootPresentation(isPresented: isPresented, fullScreen: false, onDismiss: onDismiss,
-                                  content: { AnyView(content()) }))
+                                  content: { AnyView(content().modifier(DCTextSizePreference())) }))
         #else
-        sheet(isPresented: isPresented, onDismiss: onDismiss, content: content)
+        dcSheet(isPresented: isPresented, onDismiss: onDismiss, content: content)
         #endif
     }
 
     func rootSheet<Item: Identifiable, Content: View>(item: Binding<Item?>, onDismiss: (() -> Void)? = nil,
                                                       @ViewBuilder content: @escaping (Item) -> Content) -> some View {
         #if targetEnvironment(macCatalyst)
-        modifier(RootItemPresentation(item: item, onDismiss: onDismiss, content: { AnyView(content($0)) }))
+        modifier(RootItemPresentation(item: item, onDismiss: onDismiss, content: { AnyView(content($0).modifier(DCTextSizePreference())) }))
         #else
-        sheet(item: item, onDismiss: onDismiss, content: content)
+        dcSheet(item: item, onDismiss: onDismiss, content: content)
         #endif
     }
 
@@ -82,9 +83,9 @@ extension View {
                                             @ViewBuilder content: @escaping () -> Content) -> some View {
         #if targetEnvironment(macCatalyst)
         modifier(RootPresentation(isPresented: isPresented, fullScreen: true, onDismiss: onDismiss,
-                                  content: { AnyView(content()) }))
+                                  content: { AnyView(content().modifier(DCTextSizePreference())) }))
         #else
-        fullScreenCover(isPresented: isPresented, onDismiss: onDismiss, content: content)
+        dcFullScreenCover(isPresented: isPresented, onDismiss: onDismiss, content: content)
         #endif
     }
 }

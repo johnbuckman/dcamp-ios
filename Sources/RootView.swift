@@ -9,12 +9,13 @@ struct RootView: View {
 
     var body: some View {
         content
+            .modifier(DCTextSizePreference())
             .tint(Color.dcAccent)
             .preferredColorScheme(ThemeMode(rawValue: themeRaw)?.colorScheme)
             .environment(\.layoutDirection, session.lang == "ar" ? .rightToLeft : .leftToRight)
             // "Send link to…" for a link shared from another app. Hosted here, not in
             // MainView, so it also appears when logged out (it then offers only Log in).
-            .sheet(item: shareSheet, onDismiss: {
+            .dcSheet(item: shareSheet, onDismiss: {
                 // open the DM AFTER the sheet is gone (gotcha 7); MainView pushes it
                 if let c = sharedToConvo { sharedToConvo = nil; router.dmID = c }
             }) { link in

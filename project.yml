@@ -61,8 +61,23 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         ENABLE_USER_SCRIPT_SANDBOXING: YES
 
-  # XCUITest target — the tests skip unless DCAMP_TEST_EMAIL/_PW/_THREAD are set
-  # (they drive a real login against a real server; see UITests/ComposerMentionUITests.swift).
+  DcampTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Dcamp
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SUPPORTS_MACCATALYST: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/dcamp.app/dcamp"
+        "TEST_HOST[sdk=macosx*]": "$(BUILT_PRODUCTS_DIR)/dcamp.app/Contents/MacOS/dcamp"
+
+  # XCUITest target. ComposerMentionUITests skip unless DCAMP_TEST_EMAIL/_PW/_THREAD are set
+  # (they drive a real login against a real server); the others run offline.
   DcampUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -78,6 +93,13 @@ targets:
         TEST_TARGET_NAME: Dcamp
 
 schemes:
+  DcampUnitTests:
+    build:
+      targets:
+        Dcamp: all
+    test:
+      targets:
+        - DcampTests
   Dcamp:
     build:
       targets:
@@ -87,4 +109,5 @@ schemes:
     test:
       config: Debug
       targets:
+        - DcampTests
         - DcampUITests

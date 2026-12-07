@@ -317,6 +317,7 @@ private struct MentionListHeight: PreferenceKey {
 
 struct ComposerWebView: UIViewRepresentable {
     let model: ComposerModel
+    @ScaledMetric(relativeTo: .body) private var bodyFontSize: CGFloat = 17
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
@@ -334,6 +335,7 @@ struct ComposerWebView: UIViewRepresentable {
         model.webView = web
         context.coordinator.keyMonitor.webView = web
         applyTheme(to: web)
+        context.coordinator.updateFontSize(bodyFontSize)
 
         let host = ComposerHostView()
         host.monitor = context.coordinator.keyMonitor
@@ -355,6 +357,7 @@ struct ComposerWebView: UIViewRepresentable {
     func updateUIView(_ uiView: ComposerHostView, context: Context) {
         guard let web = uiView.subviews.compactMap({ $0 as? WKWebView }).first else { return }
         applyTheme(to: web)
+        context.coordinator.updateFontSize(bodyFontSize)
     }
 
     /// Keep the embedded Trix editor's light/dark appearance in sync with the app's
@@ -376,13 +379,27 @@ struct ComposerWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKScriptMessageHandler {
         let model: ComposerModel
         let keyMonitor = ComposerKeyMonitor()
+        private var fontSize: CGFloat = 17
         init(model: ComposerModel) { self.model = model }
+
+        func updateFontSize(_ size: CGFloat) {
+            guard fontSize != size else { return }
+            fontSize = size
+            applyFontSize()
+        }
+
+        private func applyFontSize() {
+            // Change presentation in place: reloading the editor would lose the
+            // current draft, selection, and undo history.
+            model.webView?.evaluateJavaScript("window.dcampSetFontSize?.(\(fontSize))")
+        }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let body = message.body as? [String: Any] else { return }
             switch body["type"] as? String {
             case "ready":
                 model.ready = true
+                applyFontSize()
             case "focus":
                 keyMonitor.setEditorFocused(body["on"] as? Bool ?? false)
                 model.editorFocused = body["on"] as? Bool ?? false
