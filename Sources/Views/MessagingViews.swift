@@ -417,15 +417,25 @@ final class DMThreadStore {
     /// then each older page's). Polls only refresh the newest window.
     private(set) var hasOlder = false
     private(set) var loadingOlder = false
+    /// The last older-page load failed (shown as a "Try again" row at the top).
+    private(set) var olderFailed = false
+    /// The conversation couldn't be loaded at all.
+    var loadError: String?
     private var convoID = 0
     private let api = DcampAPI.shared
     private let realtime: RealtimeService = PollingRealtime()
 
     func start(convoID: Int) async {
+        // Coming back to this conversation (a pushed screen popped, the app came
+        // back): merge the fresh window in, keeping the history already paged in.
+        let returning = self.convoID == convoID && !thread.messages.isEmpty
         self.convoID = convoID
-        if let t = try? await api.dmThread(convoID: convoID) {
-            thread = t
-            hasOlder = (t.hasMore ?? 0) != 0
+        do {
+            let t = try await api.dmThread(convoID: convoID)
+            if returning { apply(t) } else { thread = t; hasOlder = (t.hasMore ?? 0) != 0 }
+            loadError = nil
+        } catch {
+            if thread.messages.isEmpty { loadError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription }
         }
         realtime.start(interval: 6) { [weak self] in await self?.pollTick() ?? false }
     }
@@ -442,7 +452,9 @@ final class DMThreadStore {
     /// Take a fresh newest window without dropping the history paged in above it.
     private func apply(_ window: DMThread) {
         let merged = Self.merge(loaded: thread.messages, window: window.messages)
-        if merged.dropped { hasOlder = (window.hasMore ?? 0) != 0 }
+        // First fill (the first load failed) or a gap: the window is all we have.
+        if merged.dropped || thread.messages.isEmpty { hasOlder = (window.hasMore ?? 0) != 0 }
+        if !window.messages.isEmpty { loadError = nil }
         thread = window
         thread.messages = merged.messages
     }
@@ -464,7 +476,13 @@ final class DMThreadStore {
         guard hasOlder, !loadingOlder, let oldest = thread.messages.first, let ca = oldest.createdAt else { return false }
         loadingOlder = true
         defer { loadingOlder = false }
-        guard let page = try? await api.dmThread(convoID: convoID, before: (ca, oldest.id)) else { return false }
+        let page: DMThread
+        do { page = try await api.dmThread(convoID: convoID, before: (ca, oldest.id)) }
+        catch { olderFailed = true; return false }
+        olderFailed = false
+        // A poll replaced the list meanwhile (more than a window arrived): this page
+        // belonged above the old top, so inserting it now would leave a gap.
+        guard thread.messages.first?.id == oldest.id else { return false }
         hasOlder = (page.hasMore ?? 0) != 0
         let have = Set(thread.messages.map(\.id))
         let older = page.messages.filter { !have.contains($0.id) }
@@ -485,8 +503,12 @@ struct DMThreadView: View {
     /// Open at this message (a search result), paging history in until it's loaded.
     var focusMessage: Int? = nil
     @State private var store = DMThreadStore()
-    @State private var topID: Int?           // the topmost visible message (scroll position)
+    @State private var atTop = false         // the start of what's loaded is in view: page in older
     @State private var flashID: Int?         // the search result, highlighted briefly
+    @State private var atBottom = true       // the newest message is in view: follow new ones
+    @State private var viewportHeight: CGFloat = 0
+    @State private var notice: String?
+    @State private var holdingPlace = false  // a page is landing above: ignore "at the top" until the reader is put back
     @State private var showInvite = false
     @State private var didInitialScroll = false
     // Owned as @State so it survives the 6s poll re-renders (see ChatView) — else a
@@ -502,8 +524,18 @@ struct DMThreadView: View {
                     // loops forever placing subviews (100% CPU update storm) once the
                     // thread overflows the viewport — ChatView's VStack+anchor works.
                     VStack(spacing: 10) {
+                        // Where the start of the loaded thread sits (atTop → page in older).
+                        Color.clear.frame(height: 1).background(GeometryReader { g in
+                            Color.clear.preference(key: DMTopEdgeKey.self, value: g.frame(in: .named("dmScroll")).minY)
+                        })
                         if store.loadingOlder {
                             ProgressView().frame(maxWidth: .infinity).padding(.vertical, 4)
+                        } else if store.olderFailed {
+                            Button { Task { await store.loadOlder() } } label: {
+                                Label(T("Couldn’t load earlier messages. Try again"), systemImage: "arrow.clockwise")
+                                    .dcFont(size: 13).frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.plain).foregroundStyle(Color.dcAccentInk).padding(.vertical, 4)
                         }
                         ForEach(store.thread.messages) { m in
                             DMBubble(message: m, showSender: store.thread.members.count > 2)
@@ -512,12 +544,21 @@ struct DMThreadView: View {
                                 .animation(.easeOut(duration: 0.6), value: flashID)
                                 .id(m.id)
                         }
+                        // Where the end of the thread sits in the viewport (atBottom).
+                        Color.clear.frame(height: 1).background(GeometryReader { g in
+                            Color.clear.preference(key: DMBottomEdgeKey.self, value: g.frame(in: .named("dmScroll")).minY)
+                        })
                     }
-                    .scrollTargetLayout()
                     .padding(16)
                     .dcColumn()
                 }
-                .scrollPosition(id: $topID, anchor: .top)
+                .coordinateSpace(name: "dmScroll")
+                .background(GeometryReader { g in
+                    Color.clear.onAppear { viewportHeight = g.size.height }
+                        .onChange(of: g.size.height) { _, h in viewportHeight = h }
+                })
+                .modifier(DMScrollEdges(viewportHeight: viewportHeight, holdingPlace: holdingPlace,
+                                        atTop: $atTop, atBottom: $atBottom))
                 // Open directly at the most recent message (no visible scroll from
                 // the top); only animate to the bottom for NEW messages after that.
                 .defaultScrollAnchor(.bottom)
@@ -526,27 +567,57 @@ struct DMThreadView: View {
                 .onChange(of: store.thread.messages.last?.id) {
                     guard let last = store.thread.messages.last else { return }
                     if didInitialScroll {
-                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                        // Not while reading history or a search result: only when already
+                        // at the bottom, or for your own message (dcamp.js "stick").
+                        if atBottom || last.isMine { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
                     } else {
                         didInitialScroll = true      // first fill: already at the bottom via the anchor
                     }
                 }
                 // Scrolled to the top: page in older messages, keeping the same message
                 // at the top so the view doesn't jump (like the web's loadOlder).
-                .onChange(of: topID) { _, id in
-                    guard let id, focusMessage == nil || flashID != nil,
-                          store.thread.messages.prefix(2).contains(where: { $0.id == id }) else { return }
+                // Scrolled to the top: page in older messages and put the reader back on
+                // the message that was first, so the view doesn't jump (dcamp.js loadOlder).
+                // No scrollPosition(id:) binding: on iOS 17 it didn't hold the place when rows
+                // were inserted above and overrode the correction, so the page showed its own
+                // first rows, which read as "at the top" again and cascaded to message 1.
+                // At the top and not already loading: page in older messages, then put
+                // the reader back on the message that was first so the view doesn't jump
+                // (dcamp.js loadOlder). Keyed on both flags so reaching the top again while
+                // a page is still landing loads the next one when it's done, instead of
+                // being missed. No scrollPosition(id:) binding: on iOS 17+ it didn't hold
+                // the place when rows were inserted above, and it overrode the correction.
+                .onChange(of: atTop && !holdingPlace) { _, ready in
+                    guard ready, store.hasOlder, !store.olderFailed, focusMessage == nil || flashID != nil,
+                          let first = store.thread.messages.first?.id else { return }
+                    holdingPlace = true
                     Task {
-                        if await store.loadOlder() { topID = id }
+                        if await store.loadOlder() {
+                            var still = Transaction(); still.disablesAnimations = true
+                            try? await Task.sleep(for: .milliseconds(30))   // let the new rows lay out
+                            withTransaction(still) { proxy.scrollTo(first, anchor: .top) }
+                            // Let the scroll view report that it left the top before the next
+                            // page may start; else `atTop` is still true here and it cascades.
+                            try? await Task.sleep(for: .milliseconds(150))
+                        }
+                        holdingPlace = false
                     }
                 }
                 .task(id: store.thread.messages.isEmpty) {
                     // A search result: page back until its message is loaded, then show it.
                     guard let target = focusMessage, !store.thread.messages.isEmpty, flashID == nil else { return }
-                    while !store.thread.messages.contains(where: { $0.id == target }), store.hasOlder {
+                    // Capped: a deleted message must not page in a whole imported history.
+                    var pages = 0
+                    while !store.thread.messages.contains(where: { $0.id == target }), store.hasOlder, pages < 50 {
                         guard await store.loadOlder() else { break }
+                        pages += 1
                     }
-                    guard store.thread.messages.contains(where: { $0.id == target }) else { flashID = -1; return }
+                    guard store.thread.messages.contains(where: { $0.id == target }) else {
+                        flashID = -1
+                        notice = store.olderFailed ? T("Couldn’t load earlier messages.")
+                                                   : T("That message isn’t in this conversation any more.")
+                        return
+                    }
                     try? await Task.sleep(for: .milliseconds(100))
                     proxy.scrollTo(target, anchor: .center)
                     flashID = target
@@ -561,6 +632,21 @@ struct DMThreadView: View {
         .background(Color.dcBg)
         .navigationTitle(store.thread.members.map(\.name).joined(separator: ", "))
         .navigationBarTitleDisplayMode(.inline)
+        .alert(T("Couldn’t load conversation"), isPresented: Binding(get: { store.loadError != nil }, set: { if !$0 { store.loadError = nil } })) {
+            Button(T("Try again")) { store.loadError = nil; Task { await store.start(convoID: convoID) } }
+            Button(T("OK"), role: .cancel) { store.loadError = nil }
+        } message: { Text(store.loadError ?? "") }
+        .overlay(alignment: .bottom) {
+            if let notice {
+                Text(notice).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
+                    .foregroundStyle(Color.dcInk).padding(12)
+                    .background(Color.dcPanel, in: Capsule()).shadow(radius: 4).padding(.bottom, 90)
+            }
+        }
+        .task(id: notice) {
+            guard notice != nil else { return }
+            do { try await Task.sleep(for: .seconds(3)); notice = nil } catch {}
+        }
         .alert(T("Couldn’t send"), isPresented: Binding(get: { store.sendError != nil }, set: { if !$0 { store.sendError = nil } })) {
             Button(T("OK")) { store.sendError = nil }
         } message: { Text(store.sendError ?? "") }
@@ -588,6 +674,59 @@ struct DMThreadView: View {
         .task(id: convoID) { await store.start(convoID: convoID) }
         .onDisappear { store.stop() }
     }
+}
+
+/// Whether a DM thread is scrolled to the start of what's loaded (page in older) or
+/// to its end (follow new messages, like the web's 80 px "stick"). iOS 18+ reads the
+/// scroll geometry: there, geometry preferences from inside a ScrollView are reported
+/// once and not again while scrolling. iOS 17 uses the edge markers' preferences.
+/// Only flips the flags, so scrolling doesn't re-render the thread every frame.
+private struct DMScrollEdges: ViewModifier {
+    var viewportHeight: CGFloat
+    /// A page is landing above: on iOS 18+ keep the visible messages where they are as
+    /// rows are inserted (even mid-drag, when a programmatic scroll would be ignored).
+    var holdingPlace: Bool
+    @Binding var atTop: Bool
+    @Binding var atBottom: Bool
+
+    private struct Edges: Equatable { var top: Bool; var bottom: Bool }
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+            .defaultScrollAnchor(holdingPlace ? .bottom : .top, for: .sizeChanges)
+            .onScrollGeometryChange(for: Edges.self) { g in
+                let y = g.contentOffset.y + g.contentInsets.top
+                let visibleBottom = g.contentOffset.y + g.containerSize.height - g.contentInsets.bottom
+                return Edges(top: y < 60, bottom: visibleBottom >= g.contentSize.height - 80)
+            } action: { _, e in
+                if e.top != atTop { atTop = e.top }
+                if e.bottom != atBottom { atBottom = e.bottom }
+            }
+        } else {
+            content
+                .onPreferenceChange(DMTopEdgeKey.self) { y in
+                    let near = y > -60
+                    if near != atTop { atTop = near }
+                }
+                .onPreferenceChange(DMBottomEdgeKey.self) { y in
+                    let near = y <= viewportHeight + 80
+                    if near != atBottom { atBottom = near }
+                }
+        }
+    }
+}
+
+/// The y of the start of a DM thread in its scroll view's coordinate space.
+private struct DMTopEdgeKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+/// The y of the end of a DM thread in its scroll view's coordinate space.
+private struct DMBottomEdgeKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 /// iMessage-style DM bubble (own = blue/right, others = grey/left), matching the

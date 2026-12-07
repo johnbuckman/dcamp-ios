@@ -499,8 +499,10 @@ enum DcampRoute {
 
     /// The message a DM route points at: "#/pings/12?m=345" (search results).
     static func dmMessageID(from route: String?) -> Int? {
-        guard dmID(from: route) != nil, let route, let r = route.range(of: "m=") else { return nil }
-        return Int(route[r.upperBound...].prefix { $0.isNumber })
+        // Only a real `m` query item, like dcamp.js route() (not "from=", "bcm=", …).
+        guard dmID(from: route) != nil, let route,
+              let r = route.range(of: "[?&]m=[0-9]+", options: .regularExpression) else { return nil }
+        return Int(route[r].drop { $0 != "=" }.dropFirst())
     }
 
     /// Where a DM route leads: the conversation, at one message if it names one.

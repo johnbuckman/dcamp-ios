@@ -26,7 +26,7 @@ actor BookmarkFixtureServer {
             (201...220).map { BookmarkFixture.item(messageID: $0) }
     }
 
-    func data(_ action: String, _ params: [String: String]) throws -> Data {
+    func data(_ action: String, _ params: [String: String]) async throws -> Data {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         switch action {
@@ -81,6 +81,7 @@ actor BookmarkFixtureServer {
             var older = all
             if let ca = Int(params["bca"] ?? ""), let bid = Int(params["bid"] ?? "") {
                 older = all.filter { ($0.createdAt ?? 0) < ca || (($0.createdAt ?? 0) == ca && $0.id < bid) }
+                try await Task.sleep(for: .milliseconds(600))   // like a real round trip
             }
             let page = Array(older.suffix(limit))
             return try encoder.encode(DMThread(ok: true, id: 7, members: [BookmarkFixture.author, Person(id: -6, name: "Other member")],

@@ -35,6 +35,9 @@ final class DMHistoryTests: XCTestCase {
         XCTAssertEqual(DcampRoute.dmID(from: "/dcamp/dm/5/12"), 12)
         XCTAssertEqual(DcampRoute.dmDest(from: "/dcamp/dm/5/12?m=345"), .dmAt(12, 345))
         XCTAssertEqual(DcampRoute.dmID(from: "/dcamp/dm/12"), 12)
+        // Only a real m= query item names the message.
+        XCTAssertNil(DcampRoute.dmMessageID(from: "#/pings/12?from=9"))
+        XCTAssertEqual(DcampRoute.dmMessageID(from: "#/pings/12?x=1&m=7"), 7)
     }
 
     func testDMSearchHitsAreRecognised() {

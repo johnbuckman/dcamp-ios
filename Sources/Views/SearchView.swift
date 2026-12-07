@@ -26,6 +26,7 @@ struct SearchView: View {
     @State private var derekLoading = false
     @State private var derekTask: Task<Void, Never>?
     @State private var showHelp = false
+    @State private var openError: String?
 
     private let api = DcampAPI.shared
     // NB: the server's DM search facet key is "pings" (not "dms").
@@ -114,6 +115,9 @@ struct SearchView: View {
             }
         }
         .rootSheet(isPresented: $showHelp) { SearchHelpSheet() }
+        .alert(T("Couldn’t open"), isPresented: Binding(get: { openError != nil }, set: { if !$0 { openError = nil } })) {
+            Button(T("OK")) { openError = nil }
+        } message: { Text(openError ?? "") }
         #if DEBUG
         .onAppear {   // headless harness: DCAMP_SHOT_QUERY pre-fills the query, DCAMP_SHOT_MORE=1 expands the weak tail
             let env = ProcessInfo.processInfo.environment
@@ -251,8 +255,10 @@ struct SearchView: View {
             // The server's DM hit type is "ping" (dcamp.js typeLabel); before, it fell to
             // the thread branch below and the tap did nothing. A DM hit links to its
             // message ("#/pings/12?m=345"): open the conversation there.
+            // No fallback to hit.id: for a "ping" hit that's the MESSAGE id, and opening
+            // it as a conversation id would land in someone else's thread.
             if let dest = DcampRoute.dmDest(from: hit.link) { path.append(dest) }
-            else if let id = hit.id { path.append(.dm(id)) }
+            else { openError = T("This result can’t be opened.") }
         default:   // message + comment → parent thread
             if let mid = DcampRoute.messageID(from: hit.link) ?? (hit.type == "message" ? hit.id : nil) {
                 path.append(.thread(mid))

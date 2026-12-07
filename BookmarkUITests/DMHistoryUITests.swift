@@ -19,23 +19,36 @@ final class DMHistoryUITests: XCTestCase {
         let app = launch(screen: "dm")
         XCTAssertTrue(message(app, 100).waitForExistence(timeout: 10))
         XCTAssertFalse(message(app, 1).exists)          // only the newest 40 at first
-        for _ in 0..<25 where !message(app, 1).exists {
+        for _ in 0..<60 where !message(app, 1).exists {
             app.scrollViews.firstMatch.swipeDown(velocity: .fast)
         }
-        XCTAssertTrue(message(app, 1).waitForExistence(timeout: 5), "never reached the start of the conversation")
+        XCTAssertTrue(message(app, 1).waitForExistence(timeout: 5), "never reached the start; loaded down to: \((1...100).first { message(app, $0).exists } ?? 0), on screen: \(onScreen(app, 1...100))")
         XCTAssertTrue(message(app, 100).exists)          // new window kept, not replaced
+    }
+
+    private func onScreen(_ app: XCUIApplication, _ range: ClosedRange<Int>) -> String {
+        range.filter { message(app, $0).exists && message(app, $0).isHittable }.map(String.init).joined(separator: ",")
     }
 
     func testPagingKeepsTheReaderInPlace() {
         let app = launch(screen: "dm")
         XCTAssertTrue(message(app, 100).waitForExistence(timeout: 10))
-        let firstLoaded = message(app, 61)                // top of the first window
-        for _ in 0..<10 where !firstLoaded.isHittable { app.scrollViews.firstMatch.swipeDown(velocity: .fast) }
-        XCTAssertTrue(message(app, 21).waitForExistence(timeout: 5))   // the next page arrived
-        // After the page lands above, the reader is still near where they were, not
-        // thrown to the top of the new page or back to the bottom.
+        // Short, slow drags, like someone reading: the movement stops soon after the
+        // page is asked for, so where the reader ends up shows whether the view jumped.
+        // (A long drag or a fling rightly carries on up through each page as it lands.)
+        let scroll = app.scrollViews.firstMatch
+        for _ in 0..<40 where !message(app, 21).exists {
+            scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+                .press(forDuration: 0.05, thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        XCTAssertTrue(message(app, 21).waitForExistence(timeout: 5), "page never arrived; on screen: \(onScreen(app, 55...75))")
+        // The page landed above, and the reader is still at message 61 (the old top), not
+        // thrown to the top of the new page (which would cascade more pages) or to the bottom.
+        XCTAssertTrue(message(app, 61).isHittable, "on screen after paging: \(onScreen(app, 1...100))")
         XCTAssertFalse(message(app, 100).isHittable)
         XCTAssertFalse(message(app, 21).isHittable)
+        XCTAssertFalse(message(app, 1).exists)              // no cascade to the start
     }
 
     func testTappingADMSearchResultOpensItAtTheMessage() {
