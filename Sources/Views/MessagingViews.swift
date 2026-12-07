@@ -276,7 +276,15 @@ struct DMListView: View {
         }) {
             NewDMView { convoID in pendingConvo = convoID }
         }
-        .task { if convos.isEmpty { await reload() } }
+        // Coming back to the list (or, on iPad, opening another conversation) refreshes
+        // it, like the web: reading a conversation clears its unread pip, and a sent
+        // message moves it to the top. Before, the list only loaded when empty.
+        .task { if convos.isEmpty { await reload() } else { await refresh() } }
+        .task(id: selected) {
+            guard selected != nil else { return }
+            try? await Task.sleep(for: .seconds(1.5))   // let the opened thread record the read
+            await refresh()
+        }
     }
 
     private var listColumn: some View {
@@ -285,8 +293,10 @@ struct DMListView: View {
                 HStack {
                     Text(T("Direct Messages")).dcFont(size: 22, weight: .heavy).foregroundStyle(Color.dcInk)
                     Spacer()
-                    Button { composing = true } label: { Image(systemName: "square.and.pencil") }
-                        .buttonStyle(.plain).foregroundStyle(Color.dcAccent)
+                    if session.canPost {   // read-only members can't start one (web parity)
+                        Button { composing = true } label: { Image(systemName: "square.and.pencil") }
+                            .buttonStyle(.plain).foregroundStyle(Color.dcAccent)
+                    }
                 }
                 filterField
                 if displayConvos.isEmpty && !loading {
@@ -372,6 +382,17 @@ struct DMListView: View {
         hasMore = r?.hasMore ?? false
     }
 
+    /// Re-fetch the newest page and merge it in without losing pages already scrolled
+    /// in: fresh rows replace their old copies and go to the top, in server order.
+    private func refresh() async {
+        guard !loading else { return }
+        guard let r = try? await api.dmConversations(offset: 0, limit: pageSize, q: query.trimmingCharacters(in: .whitespaces)) else { return }
+        let fresh = r.conversations
+        let ids = Set(fresh.map(\.id))
+        convos = fresh + convos.filter { !ids.contains($0.id) }
+        if offset < fresh.count { offset = fresh.count; hasMore = r.hasMore }
+    }
+
     /// Append the next page as the last row scrolls in.
     private func loadMore() async {
         guard !loading, hasMore else { return }
@@ -442,6 +463,7 @@ final class DMThreadStore {
 
 struct DMThreadView: View {
     let convoID: Int
+    @Environment(SessionStore.self) private var session
     @State private var store = DMThreadStore()
     @State private var showInvite = false
     @State private var didInitialScroll = false
@@ -477,8 +499,17 @@ struct DMThreadView: View {
                     }
                 }
             }
-            InlineComposer(placeholder: T("Write a direct message… (rich text, @mention)"), model: composerModel, draftKey: "dm:\(convoID)") { html in
-                await store.send(html: html)
+            if session.canPost {
+                InlineComposer(placeholder: T("Write a direct message… (rich text, @mention)"), model: composerModel, draftKey: "dm:\(convoID)") { html in
+                    await store.send(html: html)
+                }
+            } else {   // read-only members can read DMs but not reply (web parity)
+                HStack(spacing: 8) {
+                    Image(systemName: "lock").foregroundStyle(Color.dcMuted)
+                    Text(T("You have read-only access — direct messages are for current Decent machine owners."))
+                        .font(.footnote).foregroundStyle(Color.dcMuted)
+                }
+                .padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Color.dcBg)
             }
         }
         .background(Color.dcBg)
@@ -488,7 +519,7 @@ struct DMThreadView: View {
             Button(T("OK")) { store.sendError = nil }
         } message: { Text(store.sendError ?? "") }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            if session.canPost { ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button { showInvite = true } label: { Label(T("Add people"), systemImage: "person.badge.plus") }
                     if store.thread.members.count > 1 {
@@ -499,7 +530,7 @@ struct DMThreadView: View {
                         }
                     }
                 } label: { Image(systemName: "person.2") }
-            }
+            } }
         }
         .rootSheet(isPresented: $showInvite) {
             PeopleSearchSheet(title: T("Invite")) { r in

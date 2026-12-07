@@ -6,6 +6,7 @@ struct PersonCardView: View {
     let personID: Int
 
     @Environment(Router.self) private var router
+    @Environment(SessionStore.self) private var session
     @Environment(\.dismiss) private var dismiss
     @State private var card: PersonCard?
     @State private var loading = false
@@ -43,6 +44,21 @@ struct PersonCardView: View {
                     ContentUnavailableView(T("Couldn’t load profile"), systemImage: "person.slash")
                 }
             }
+            .overlay(alignment: .bottom) {
+                if let notice {
+                    Text(notice).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
+                        .foregroundStyle(Color.dcInk).padding(12)
+                        .background(Color.dcPanel, in: Capsule()).shadow(radius: 4).padding(12)
+                        .accessibilityIdentifier("person-notice")
+                }
+            }
+            .task(id: notice) {
+                guard notice != nil else { return }
+                do { try await Task.sleep(for: .seconds(3)); notice = nil } catch {}
+            }
+            .alert(T("Something went wrong"), isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+                Button(T("OK")) { actionError = nil }
+            } message: { Text(actionError ?? "") }
             .navigationTitle(card?.person.name ?? T("Profile"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(T("Done")) { dismiss() } } }
@@ -53,31 +69,73 @@ struct PersonCardView: View {
     @State private var muted = false
     @State private var reporting = false
     @State private var reportReason = ""
+    @State private var busy = false
+    @State private var notice: String?
+    @State private var actionError: String?
+
+    /// Your own card offers no Message / Mute / Report, like the web.
+    private func isMe(_ card: PersonCard) -> Bool { session.me?.id == card.person.id }
 
     @ViewBuilder private func actionButtons(_ card: PersonCard) -> some View {
-        Button {
-            Task {
-                if let convo = try? await api.dmDirect(personID: card.person.id) {
-                    dismiss(); router.dmID = convo
+        if isMe(card) {
+            Text(T("This is you")).foregroundStyle(.secondary)
+        } else {
+            // Read-only members can't start a DM (the web hides the button too).
+            if session.canPost {
+                Button {
+                    Task {
+                        do { let convo = try await api.dmDirect(personID: card.person.id); dismiss(); router.dmID = convo }
+                        catch { actionError = error.localizedDescription }
+                    }
+                } label: {
+                    let first = card.person.name.split(separator: " ").first.map(String.init) ?? card.person.name
+                    Label(T("Direct message") + " " + first, systemImage: "envelope")
                 }
             }
-        } label: { Label(T("Message"), systemImage: "envelope") }
 
-        Button {
-            Task {
-                if muted { await api.personUnmute(id: card.person.id) } else { await api.personMute(id: card.person.id) }
-                muted.toggle()
+            Button { toggleMute(card) } label: {
+                Label(muted ? T("Unmute") : T("Mute"), systemImage: muted ? "speaker.wave.2" : "speaker.slash")
             }
-        } label: { Label(muted ? T("Unmute") : T("Mute"), systemImage: muted ? "speaker.wave.2" : "speaker.slash") }
+            .disabled(busy)
 
-        Button(role: .destructive) { reporting = true } label: { Label(T("Report"), systemImage: "flag") }
-            .alert(T("Report {name}?").replacingOccurrences(of: "{name}", with: card.person.name), isPresented: $reporting) {
-                TextField(T("Reason"), text: $reportReason)
-                Button(T("Report"), role: .destructive) {
-                    Task { await api.reportPerson(id: card.person.id, reason: reportReason, url: "app://person/\(card.person.id)"); reportReason = "" }
+            Button(role: .destructive) { reporting = true } label: { Label(T("Report"), systemImage: "flag") }
+                .alert(T("Report this person"), isPresented: $reporting) {
+                    TextField(T("Why are you reporting this person?"), text: $reportReason)
+                    Button(T("Submit report"), role: .destructive) { report(card) }
+                        .disabled(reportReason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button(T("Cancel"), role: .cancel) { reportReason = "" }
+                } message: {
+                    Text(T("Please explain why you would like to report this person, and why you think they have been posting inappropriately. Your report is sent to the moderators."))
                 }
-                Button(T("Cancel"), role: .cancel) { reportReason = "" }
-            } message: { Text(T("This alerts the moderators.")) }
+        }
+    }
+
+    private func toggleMute(_ card: PersonCard) {
+        let want = !muted
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                if want { try await api.personMute(id: card.person.id) } else { try await api.personUnmute(id: card.person.id) }
+                muted = want
+                notice = want ? T("Muted. Their posts and messages are now hidden from you.") : T("Unmuted.")
+            } catch { actionError = error.localizedDescription }
+        }
+    }
+
+    private func report(_ card: PersonCard) {
+        let reason = reportReason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reason.isEmpty else { return }
+        Task {
+            do {
+                // The web sends the page you were on; the app has none, so send this
+                // person's web profile page (dcamp.js tokenToPath: /dcamp/p/<id>).
+                try await api.reportPerson(id: card.person.id, reason: reason,
+                                           url: AppConfig.assetBase + "/dcamp/p/\(card.person.id)")
+                reportReason = ""
+                notice = T("Thank you. Your report has been sent to the moderators.")
+            } catch { actionError = error.localizedDescription }
+        }
     }
 
     private func header(_ card: PersonCard) -> some View {

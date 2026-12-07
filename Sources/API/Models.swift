@@ -172,6 +172,8 @@ struct MessageDetail: Codable, Identifiable {
     let id: Int
     var projectId: Int?
     var categoryId: Int?
+    var categoryName: String?      // shown as a pill under the title (Problems: the status)
+    var categoryEmoji: String?
     var slug: String?
     var subject: String = ""
     var subjectTr: String?
@@ -223,7 +225,36 @@ struct MessageResponse: Codable {
     var total: Int?
     var head: Int?
     var tail: Int?
+    /// Whether the viewer follows this topic (notified of new comments). Absent when
+    /// signed out; the web then hides its Follow button.
+    var following: FlexFlag?
     var isCollapsed: Bool { (collapsed ?? 0) != 0 }
+}
+
+/// A 0/1 flag the server may send as a number, a bool or a string. Never fails the
+/// decode of the payload around it.
+struct FlexFlag: Codable, Hashable {
+    var on: Bool
+    init(_ on: Bool) { self.on = on }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let b = try? c.decode(Bool.self) { on = b }
+        else if let i = try? c.decode(Int.self) { on = i != 0 }
+        else if let s = try? c.decode(String.self) { on = s == "1" || s == "true" }
+        else { on = false }
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(on ? 1 : 0)
+    }
+}
+
+/// `message_set_status` reply: the topic's new status category.
+struct StatusResult: Codable {
+    var ok: Bool?
+    var categoryId: Int?
+    var categoryName: String?
+    var categoryEmoji: String?
 }
 
 // MARK: - Auth / envelope

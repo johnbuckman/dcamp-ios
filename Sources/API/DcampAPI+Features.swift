@@ -147,10 +147,10 @@ extension DcampAPI {
         let r: R? = try? await call("person_mutes")
         return r?.people ?? r?.mutes ?? []
     }
-    func personMute(id: Int) async { _ = try? await rawData("person_mute", ["id": String(id)]) }
-    func personUnmute(id: Int) async { _ = try? await rawData("person_unmute", ["id": String(id)]) }
-    func reportPerson(id: Int, reason: String, url: String) async {
-        _ = try? await rawData("report_person", ["id": String(id), "reason": reason, "url": url])
+    func personMute(id: Int) async throws { _ = try await rawData("person_mute", ["id": String(id)]) }
+    func personUnmute(id: Int) async throws { _ = try await rawData("person_unmute", ["id": String(id)]) }
+    func reportPerson(id: Int, reason: String, url: String) async throws {
+        _ = try await rawData("report_person", ["id": String(id), "reason": reason, "url": url])
     }
 
     // MARK: - Reactions
@@ -166,8 +166,15 @@ extension DcampAPI {
     func messageUpdate(id: Int, categoryID: Int, subject: String, bodyHTML: String) async throws {
         _ = try await rawData("message_update", ["id": String(id), "category_id": String(categoryID), "subject": subject, "body": bodyHTML])
     }
-    func messageSetStatus(id: Int, status: String) async {
-        _ = try? await rawData("message_set_status", ["id": String(id), "status": status])
+    /// Problems status: unsolved / solved / notaproblem (shown as Closed).
+    func messageSetStatus(id: Int, status: String) async throws -> StatusResult {
+        try await call("message_set_status", ["id": String(id), "status": status])
+    }
+    /// Follow / unfollow a topic (notifications for its new comments). Returns the new state.
+    func threadFollow(id: Int, follow: Bool) async throws -> Bool {
+        struct R: Codable { var following: FlexFlag? }
+        let r: R = try await call("thread_follow", ["id": String(id), "follow": follow ? "1" : "0"])
+        return r.following?.on ?? follow
     }
     func messageStatus(id: Int, status: String) async {   // status=deleted to soft-delete
         _ = try? await rawData("message_status", ["id": String(id), "status": status])

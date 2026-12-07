@@ -252,7 +252,7 @@ struct SettingsView: View {
                 HStack {
                     Avatar(person: p, size: 28); Text(p.name)
                     Spacer()
-                    Button(T("Unmute")) { Task { await api.personUnmute(id: p.id); muted.removeAll { $0.id == p.id } } }
+                    Button(T("Unmute")) { Task { if (try? await api.personUnmute(id: p.id)) != nil { muted.removeAll { $0.id == p.id } } } }
                         .buttonStyle(.borderless)
                 }
             }
