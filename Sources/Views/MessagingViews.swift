@@ -454,7 +454,10 @@ struct DMThreadView: View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 10) {
+                    // Plain VStack (not lazy): LazyVStack + defaultScrollAnchor(.bottom)
+                    // loops forever placing subviews (100% CPU update storm) once the
+                    // thread overflows the viewport — ChatView's VStack+anchor works.
+                    VStack(spacing: 10) {
                         ForEach(store.thread.messages) { m in
                             DMBubble(message: m, showSender: store.thread.members.count > 2).id(m.id)
                         }
