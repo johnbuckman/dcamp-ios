@@ -141,6 +141,10 @@ struct MainView: View {
             showAccount = true
             return
         }
+        if ThreadReadingFixture.mode != nil {
+            path = [.thread(ThreadReadingFixture.messageID)]
+            return
+        }
         #endif
         strings.lang = session.lang
         await strings.load()

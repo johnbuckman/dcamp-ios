@@ -98,6 +98,16 @@ For a device check, open a thread, then use Control Center → **aA Text Size** 
 message body, and an unsent reply; text should resize without restarting the app
 or clearing the reply.
 
+### Entering a topic
+
+The app uses the server's previous-visit timestamp to choose where a topic opens:
+first visits start at the top, unread replies retain the jump to the first new
+reply, and fully read topics open at the bottom with "No new messages". A link to
+a specific comment takes priority. No device-local reading history is introduced.
+
+Run the reading-position regression tests with
+`xcodebuild -scheme DcampReading -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGNING_ALLOWED=NO test`.
+
 ## JS bridge for the dcamp SPA
 
 When running inside the app, `window.dcampNative` is available and

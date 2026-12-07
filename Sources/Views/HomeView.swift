@@ -153,7 +153,7 @@ struct ForumsHomeView: View {
         }
         .task {
             #if DEBUG
-            if ProcessInfo.processInfo.environment["DCAMP_SHOT_SCREEN"] == "textsize" { return }
+            if ProcessInfo.processInfo.environment["DCAMP_SHOT_SCREEN"] == "textsize" || ThreadReadingFixture.mode != nil { return }
             #endif
             dmUnread = await api.dmUnread(); await loadChatStat()
         }

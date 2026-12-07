@@ -325,5 +325,6 @@ enum UIStringCatalog {
         "Standard",
         "Text size",
         "This is how messages will look.",
+        "No new messages",
     ]
 }
