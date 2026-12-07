@@ -328,11 +328,24 @@ struct DerekStart: Codable {
     var token: String?
 }
 
-struct DerekPoll: Codable {
-    var ok: Bool?
-    var done: Int?
+struct DerekPoll: Decodable {
+    var isDone = false
     var answer: String?        // HTML answer once done
-    var isDone: Bool { (done ?? 0) != 0 }
+
+    /// The web reads `done` for truthiness and the answer from `html` (dcamp.js
+    /// viewSearch); older replies used `answer`. Read either, and `done` as a number,
+    /// bool or string, so a reply shape never reads as "still thinking" forever.
+    private enum CodingKeys: String, CodingKey { case done, answer, html }
+    init(isDone: Bool = false, answer: String? = nil) { self.isDone = isDone; self.answer = answer }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let n = try? c.decodeIfPresent(Int.self, forKey: .done) { isDone = n != 0 }
+        else if let b = try? c.decodeIfPresent(Bool.self, forKey: .done) { isDone = b }
+        else if let s = try? c.decodeIfPresent(String.self, forKey: .done) { isDone = s == "1" || s == "true" }
+        let html = try? c.decodeIfPresent(String.self, forKey: .html)
+        let ans = try? c.decodeIfPresent(String.self, forKey: .answer)
+        answer = (html?.isEmpty == false) ? html : ans
+    }
 }
 
 struct SummaryInfo: Codable {

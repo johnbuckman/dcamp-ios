@@ -62,11 +62,11 @@ extension DcampAPI {
     func offtopicMove(commentID: Int, subject: String) async throws -> OfftopicMoveResult {
         try await call("offtopic_move", ["comment_id": String(commentID), "subject": subject])
     }
-    func derekSearchStart(_ query: String) async -> DerekStart {
-        (try? await call("derek_search_start", ["q": query])) ?? DerekStart()
+    func derekSearchStart(_ query: String) async throws -> DerekStart {
+        try await call("derek_search_start", ["q": query])
     }
-    func derekSearchPoll(token: String) async -> DerekPoll {
-        (try? await call("derek_search_poll", ["token": token])) ?? DerekPoll()
+    func derekSearchPoll(token: String) async throws -> DerekPoll {
+        try await call("derek_search_poll", ["token": token])
     }
 
     // MARK: - Streaming helpers

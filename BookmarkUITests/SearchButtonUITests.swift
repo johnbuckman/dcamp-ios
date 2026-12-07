@@ -39,4 +39,24 @@ final class SearchButtonUITests: XCTestCase {
         search.tap()
         assertSearchOpen(app)
     }
+
+    /// Like the web, search starts within the past year and can widen to all time.
+    func testWithinStartsAtOneYearAndCanWiden() {
+        let app = launch(screen: "home")
+        let search = app.buttons["open-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        let within = app.buttons["search-within"]
+        XCTAssertTrue(within.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Within 1 year"].exists)
+        within.tap()
+        let all = app.buttons["All time"]
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        all.tap()
+        XCTAssertTrue(app.staticTexts["All time"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Within 1 year"].exists)
+        // Blog and Docs are searchable types too.
+        XCTAssertTrue(app.buttons["Blog"].exists)
+        XCTAssertTrue(app.buttons["Docs"].exists)
+    }
 }
