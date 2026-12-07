@@ -282,7 +282,8 @@ struct DMListView: View {
         .task { if convos.isEmpty { await reload() } else { await refresh() } }
         .task(id: selected) {
             guard selected != nil else { return }
-            try? await Task.sleep(for: .seconds(1.5))   // let the opened thread record the read
+            // Let the opened thread record the read; a newer selection cancels this one.
+            guard (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
             await refresh()
         }
     }
@@ -387,10 +388,15 @@ struct DMListView: View {
     private func refresh() async {
         guard !loading else { return }
         guard let r = try? await api.dmConversations(offset: 0, limit: pageSize, q: query.trimmingCharacters(in: .whitespaces)) else { return }
-        let fresh = r.conversations
+        convos = Self.mergeFirstPage(r.conversations, into: convos)
+        if offset < r.conversations.count { offset = r.conversations.count; hasMore = r.hasMore }
+    }
+
+    /// The newest page first, in server order, then the rest already loaded, without
+    /// the conversations the page brought back up.
+    static func mergeFirstPage(_ fresh: [DMConversation], into existing: [DMConversation]) -> [DMConversation] {
         let ids = Set(fresh.map(\.id))
-        convos = fresh + convos.filter { !ids.contains($0.id) }
-        if offset < fresh.count { offset = fresh.count; hasMore = r.hasMore }
+        return fresh + existing.filter { !ids.contains($0.id) }
     }
 
     /// Append the next page as the last row scrolls in.

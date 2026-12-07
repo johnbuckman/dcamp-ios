@@ -3,6 +3,7 @@ import XCTest
 
 /// The topic payload's Follow state and category, and the status reply. `following`
 /// is read leniently: a bad value must never fail the whole topic decode.
+@MainActor
 final class TopicMetaDecodingTests: XCTestCase {
     private func decode<T: Decodable>(_ json: String, as: T.Type) throws -> T {
         let d = JSONDecoder()
@@ -30,6 +31,21 @@ final class TopicMetaDecodingTests: XCTestCase {
         XCTAssertEqual(m.categoryName, "Solved")
         XCTAssertEqual(m.categoryEmoji, "circle-check")
         XCTAssertEqual(m.categoryId, 31)
+    }
+
+    func testStatusTokensMatchTheWeb() {
+        // dcamp.js statusTokenFor: Solved → solved, Closed → notaproblem, anything else → unsolved.
+        XCTAssertEqual(ThreadDetailView.statusToken("Solved"), "solved")
+        XCTAssertEqual(ThreadDetailView.statusToken("Closed"), "notaproblem")
+        XCTAssertEqual(ThreadDetailView.statusToken("Unsolved"), "unsolved")
+        XCTAssertEqual(ThreadDetailView.statusToken(nil), "unsolved")
+    }
+
+    func testDMListRefreshPutsTheNewestPageFirst() {
+        func c(_ id: Int) -> DMConversation { DMConversation(id: id) }
+        // 7 got a new message (back on the first page); 3 and 9 are further down.
+        let merged = DMListView.mergeFirstPage([c(7), c(1), c(2)], into: [c(1), c(2), c(3), c(7), c(9)])
+        XCTAssertEqual(merged.map(\.id), [7, 1, 2, 3, 9])
     }
 
     func testStatusReply() throws {

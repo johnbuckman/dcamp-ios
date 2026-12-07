@@ -174,7 +174,9 @@ extension DcampAPI {
     func threadFollow(id: Int, follow: Bool) async throws -> Bool {
         struct R: Codable { var following: FlexFlag? }
         let r: R = try await call("thread_follow", ["id": String(id), "follow": follow ? "1" : "0"])
-        return r.following?.on ?? follow
+        // Don't assume it did what was asked: report a reply we can't read as a failure.
+        guard let f = r.following else { throw APIError(message: "Couldn’t read the reply from the server.", code: "decode") }
+        return f.on
     }
     func messageStatus(id: Int, status: String) async {   // status=deleted to soft-delete
         _ = try? await rawData("message_status", ["id": String(id), "status": status])

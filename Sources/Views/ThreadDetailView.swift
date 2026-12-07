@@ -46,7 +46,7 @@ struct ThreadDetailView: View {
     @State private var following: Bool?          // nil = not offered (signed out / older server)
     @State private var followBusy = false
     @State private var statusBusy = false
-    @State private var actionError: String?
+    @State private var actionError: (title: String, message: String)?
 
     private let api = DcampAPI.shared
 
@@ -149,9 +149,9 @@ struct ThreadDetailView: View {
         .alert(T("Couldn’t update bookmark"), isPresented: Binding(get: { bookmarkError != nil }, set: { if !$0 { bookmarkError = nil } })) {
             Button(T("OK")) { bookmarkError = nil }
         } message: { Text(bookmarkError ?? "") }
-        .alert(T("Something went wrong"), isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+        .alert(actionError?.title ?? "", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
             Button(T("OK")) { actionError = nil }
-        } message: { Text(actionError ?? "") }
+        } message: { Text(actionError?.message ?? "") }
         .overlay(alignment: .bottom) {
             if let notice {
                 Text(notice).font(.subheadline.weight(.semibold))
@@ -259,11 +259,13 @@ struct ThreadDetailView: View {
                             .accessibilityIdentifier("thread-subject")
                     }
                     AuthorLine(person: m.author, date: m.createdAt)
-                    topicMeta(m)
                 }
                 Spacer(minLength: 0)
                 messageMenu(m)
             }
+            // Full width, like the web's byline: beside the avatar the three-way status
+            // switch didn't fit on an iPhone and its labels were cut off.
+            topicMeta(m)
             TranslatableText(original: m.html, translated: m.bodyTr, onRoute: route).dcFont(size: 16)
             BoostBar(type: "message", id: m.id, boosts: m.boosts ?? Boosts()) { await load() }
         }
@@ -291,7 +293,7 @@ struct ThreadDetailView: View {
         ("solved", "Solved", "checkmark.circle"),
         ("notaproblem", "Closed", "xmark.circle"),
     ]
-    private static func statusToken(_ categoryName: String?) -> String {
+    static func statusToken(_ categoryName: String?) -> String {
         switch categoryName { case "Solved": "solved"; case "Closed": "notaproblem"; default: "unsolved" }
     }
 
@@ -511,25 +513,40 @@ struct ThreadDetailView: View {
             defer { statusBusy = false }
             do {
                 let r = try await api.messageSetStatus(id: m.id, status: token)
-                message?.categoryId = r.categoryId ?? message?.categoryId
-                message?.categoryName = r.categoryName ?? Self.statusOptions.first { $0.token == token }?.label
-                message?.categoryEmoji = r.categoryEmoji
+                guard message?.id == m.id else { return }   // moved on to another topic meanwhile
+                if let id = r.categoryId {
+                    message?.categoryId = id
+                    message?.categoryName = r.categoryName ?? Self.statusOptions.first { $0.token == token }?.label
+                    message?.categoryEmoji = r.categoryEmoji
+                } else {
+                    await load()   // no category in the reply: don't keep the old id (an edit would restore it)
+                }
                 notice = T("Status updated")
-            } catch { actionError = error.localizedDescription }
+            } catch { fail(T("Couldn’t update status"), error) }
         }
+    }
+
+    /// Show a failed action, or sign out if the login has expired (like ShareToDMView).
+    private func fail(_ title: String, _ error: Error) {
+        if let e = error as? DcampAPI.APIError, e.isAuthLost { Task { await session.authLost() }; return }
+        actionError = (title, (error as? DcampAPI.APIError)?.message ?? error.localizedDescription)
     }
     private func toggleFollow() {
         guard let on = following, !followBusy else { return }
         followBusy = true
+        let topic = currentID
         Task {
             defer { followBusy = false }
             do {
-                following = try await api.threadFollow(id: currentID, follow: !on)
-                notice = following == true ? T("Following this thread.")
+                let now = try await api.threadFollow(id: topic, follow: !on)
+                guard currentID == topic else { return }   // moved on to another topic meanwhile
+                following = now
+                notice = now ? T("Following this thread.")
                     : T("You won’t be notified about this thread any more, and it’s left out of your summaries.")
-            } catch { actionError = error.localizedDescription }
+            } catch { fail(T("Couldn’t follow thread"), error) }
         }
     }
+
     private func pin(_ m: MessageDetail) { Task { await api.messagePin(id: m.id, pinned: m.pinned != 1); await load() } }
     /// After a comment posts, ask the server whether it reads as off-topic; if so
     /// offer to split it into its own thread (matches the web's always-on auto-triage).

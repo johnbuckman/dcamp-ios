@@ -56,9 +56,9 @@ struct PersonCardView: View {
                 guard notice != nil else { return }
                 do { try await Task.sleep(for: .seconds(3)); notice = nil } catch {}
             }
-            .alert(T("Something went wrong"), isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+            .alert(actionError?.title ?? "", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
                 Button(T("OK")) { actionError = nil }
-            } message: { Text(actionError ?? "") }
+            } message: { Text(actionError?.message ?? "") }
             .navigationTitle(card?.person.name ?? T("Profile"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(T("Done")) { dismiss() } } }
@@ -71,7 +71,8 @@ struct PersonCardView: View {
     @State private var reportReason = ""
     @State private var busy = false
     @State private var notice: String?
-    @State private var actionError: String?
+    @State private var actionError: (title: String, message: String)?
+    @State private var opening = false
 
     /// Your own card offers no Message / Mute / Report, like the web.
     private func isMe(_ card: PersonCard) -> Bool { session.me?.id == card.person.id }
@@ -83,14 +84,17 @@ struct PersonCardView: View {
             // Read-only members can't start a DM (the web hides the button too).
             if session.canPost {
                 Button {
+                    opening = true
                     Task {
+                        defer { opening = false }
                         do { let convo = try await api.dmDirect(personID: card.person.id); dismiss(); router.dmID = convo }
-                        catch { actionError = error.localizedDescription }
+                        catch { fail(T("Couldn’t open the conversation"), error) }
                     }
                 } label: {
                     let first = card.person.name.split(separator: " ").first.map(String.init) ?? card.person.name
                     Label(T("Direct message") + " " + first, systemImage: "envelope")
                 }
+                .disabled(opening)   // one tap, one conversation
             }
 
             Button { toggleMute(card) } label: {
@@ -110,6 +114,12 @@ struct PersonCardView: View {
         }
     }
 
+    /// Show a failed action, or sign out if the login has expired (like ShareToDMView).
+    private func fail(_ title: String, _ error: Error) {
+        if let e = error as? DcampAPI.APIError, e.isAuthLost { Task { await session.authLost() }; return }
+        actionError = (title, (error as? DcampAPI.APIError)?.message ?? error.localizedDescription)
+    }
+
     private func toggleMute(_ card: PersonCard) {
         let want = !muted
         busy = true
@@ -119,7 +129,7 @@ struct PersonCardView: View {
                 if want { try await api.personMute(id: card.person.id) } else { try await api.personUnmute(id: card.person.id) }
                 muted = want
                 notice = want ? T("Muted. Their posts and messages are now hidden from you.") : T("Unmuted.")
-            } catch { actionError = error.localizedDescription }
+            } catch { fail(want ? T("Couldn’t mute") : T("Couldn’t unmute"), error) }
         }
     }
 
@@ -134,7 +144,11 @@ struct PersonCardView: View {
                                            url: AppConfig.assetBase + "/dcamp/p/\(card.person.id)")
                 reportReason = ""
                 notice = T("Thank you. Your report has been sent to the moderators.")
-            } catch { actionError = error.localizedDescription }
+            } catch {
+                // The report dialog may still be closing; an alert shown during that is lost.
+                try? await Task.sleep(for: .milliseconds(500))
+                fail(T("Couldn’t send the report"), error)
+            }
         }
     }
 

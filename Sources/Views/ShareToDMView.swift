@@ -40,6 +40,12 @@ struct ShareToDMView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     linkCard
                     switch session.phase {
+                    case .loggedIn where !session.canPost:
+                        // Read-only members can't send DMs: the link would sit in a draft in
+                        // a conversation with no composer (DMThreadView hides it for them).
+                        Label(T("You have read-only access — direct messages are for current Decent machine owners."),
+                              systemImage: "lock")
+                            .dcFont(size: 14).foregroundStyle(Color.dcMuted)
                     case .loggedIn:
                         if let error {
                             Text(error).dcFont(size: 14).foregroundStyle(.red)

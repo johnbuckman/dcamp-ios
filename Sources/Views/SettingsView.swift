@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var avatarItem: PhotosPickerItem?
     @State private var uploadingAvatar = false
     @State private var avatarError: String?
+    @State private var unmuteError: String?
     @State private var city = ""
     @State private var country = ""
     @State private var showLocation = true
@@ -69,6 +70,9 @@ struct SettingsView: View {
             .alert(T("Couldn’t update your photo"), isPresented: Binding(get: { avatarError != nil }, set: { if !$0 { avatarError = nil } })) {
                 Button(T("OK")) { avatarError = nil }
             } message: { Text(avatarError ?? "") }
+            .alert(T("Couldn’t unmute"), isPresented: Binding(get: { unmuteError != nil }, set: { if !$0 { unmuteError = nil } })) {
+                Button(T("OK")) { unmuteError = nil }
+            } message: { Text(unmuteError ?? "") }
             .dcSheet(isPresented: $showHelp) { HelpView() }
         }
         // Full-screen presentations capture their parent's environment. Observe
@@ -252,8 +256,13 @@ struct SettingsView: View {
                 HStack {
                     Avatar(person: p, size: 28); Text(p.name)
                     Spacer()
-                    Button(T("Unmute")) { Task { if (try? await api.personUnmute(id: p.id)) != nil { muted.removeAll { $0.id == p.id } } } }
-                        .buttonStyle(.borderless)
+                    Button(T("Unmute")) {
+                        Task {
+                            do { try await api.personUnmute(id: p.id); muted.removeAll { $0.id == p.id } }
+                            catch { unmuteError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription }
+                        }
+                    }
+                    .buttonStyle(.borderless)
                 }
             }
         }
