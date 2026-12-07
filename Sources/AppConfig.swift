@@ -66,6 +66,17 @@ enum AppConfig {
         return html.replacingOccurrences(of: pattern, with: "$1", options: .regularExpression)
     }
 
+    /// The reverse, for HTML loaded into the editor to edit. Stored posts keep their
+    /// images host-relative (`/support/dcamp/…`), and the editor page is a bundled file,
+    /// so those paths resolved to file:// and every existing image showed broken. Trix
+    /// builds an image's preview from the attachment JSON's url, so that is covered as
+    /// well as `src`/`href`. Whatever form comes in, the editor serializes it back as
+    /// `="…"` / `&quot;…`, which `relativizeOwnAssets` turns relative again on save.
+    static func absolutizeOwnAssets(_ html: String) -> String {
+        html.replacingOccurrences(of: "(=\"|='|&quot;|\":\")(?=/support/dcamp/)",
+                                  with: "$1" + assetBase, options: .regularExpression)
+    }
+
     /// Resolve a root-relative href (`/downloads`) against the server so it can be
     /// opened; absolute URLs are returned unchanged.
     static func absoluteLink(_ href: String) -> URL? {

@@ -111,7 +111,7 @@ struct ComposeView: View {
                 // Wait for the editor, preload existing content for edit modes, focus.
                 for _ in 0..<30 { if model.ready { break }; try? await Task.sleep(nanoseconds: 120_000_000) }
                 model.draftKey = draftKey
-                if let editHTML { model.loadHTML(editHTML) }
+                if let editHTML { model.loadHTML(AppConfig.absolutizeOwnAssets(editHTML)) }
                 else { model.loadDraft() }
                 model.focus()
             }
