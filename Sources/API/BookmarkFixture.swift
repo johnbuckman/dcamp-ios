@@ -67,6 +67,13 @@ actor BookmarkFixtureServer {
                                        commentCount: count, body: "<p>A post for testing the bookmark menu.</p>", author: BookmarkFixture.author),
                 comments: collapsed ? Array(comments.prefix(5)) + Array(comments.suffix(5)) : comments,
                 collapsed: collapsed ? 1 : 0, total: count, head: 5, tail: 5))
+        case "home_summary_info":
+            return Data(#"{"ok":true,"hours":30,"first":false}"#.utf8)   // last visit 30 h ago → 2 days
+        case "home_summary":
+            // A shared day summary already exists for the 2-day window only.
+            guard params["days"] == "2" else { return Data(#"{"ok":true,"cached":false}"#.utf8) }
+            let asOf = Int(Date().timeIntervalSince1970) - 3 * 3600
+            return Data(#"{"ok":true,"cached":true,"days":2,"as_of":\#(asOf),"summary":"<p>Fixture summary of the last two days.</p>"}"#.utf8)
         default:
             throw failure()
         }

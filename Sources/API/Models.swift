@@ -270,6 +270,7 @@ struct SummaryResult: Codable {
     var cached: Bool?
     var hours: Int?
     var days: Int?
+    var asOf: Int?             // when this shared day summary was generated
 }
 
 // MARK: - AI pipeline (subject check / pre-answer / off-topic / Ask-Derek)

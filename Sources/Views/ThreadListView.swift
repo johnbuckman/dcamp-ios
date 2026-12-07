@@ -32,7 +32,7 @@ struct ThreadListView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header
-                SummarizeBar(kind: .forum(board.id, board.name))
+                SummarizeBar(kind: .forum(board.id, board.name), lastVisit: board.lastVisit)
                 filterBar
                 threadRows
             }
