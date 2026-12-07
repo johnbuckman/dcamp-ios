@@ -111,7 +111,7 @@ struct SearchView: View {
                 Button { showHelp = true } label: { Image(systemName: "info.circle") }
             }
         }
-        .sheet(isPresented: $showHelp) { SearchHelpSheet() }
+        .rootSheet(isPresented: $showHelp) { SearchHelpSheet() }
         #if DEBUG
         .onAppear {   // headless harness: DCAMP_SHOT_QUERY pre-fills the query, DCAMP_SHOT_MORE=1 expands the weak tail
             let env = ProcessInfo.processInfo.environment
