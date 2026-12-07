@@ -247,8 +247,10 @@ struct SearchView: View {
     private func open(_ hit: SearchHit) {
         switch hit.type {
         case "chat": path.append((DcampRoute.chatLineID(from: hit.link) ?? hit.id).map { .chatAt($0) } ?? .chat)
-        case "pings", "dm":
-            // A DM hit links to its message ("#/pings/12?m=345"): open the conversation there.
+        case "ping", "pings", "dm":
+            // The server's DM hit type is "ping" (dcamp.js typeLabel); before, it fell to
+            // the thread branch below and the tap did nothing. A DM hit links to its
+            // message ("#/pings/12?m=345"): open the conversation there.
             if let dest = DcampRoute.dmDest(from: hit.link) { path.append(dest) }
             else if let id = hit.id { path.append(.dm(id)) }
         default:   // message + comment → parent thread
@@ -320,10 +322,13 @@ struct TypePill: View {
             .background(tint.opacity(0.12), in: Capsule())
     }
     private var label: String {
-        switch type { case "comment": return T("COMMENT"); case "chat": return T("CHAT"); case "pings", "dm": return T("DM"); default: return T("THREAD") }
+        switch type {
+        case "comment": return T("COMMENT"); case "chat": return T("CHAT"); case "ping", "pings", "dm": return T("DM")
+        case "blog": return T("BLOG"); case "docs": return T("DOCS"); default: return T("THREAD")
+        }
     }
     private var tint: Color {
-        switch type { case "comment": return .dcLink; case "chat": return .dcAccent; case "pings", "dm": return Color(red: 0.55, green: 0.36, blue: 0.86); default: return .dcInkSoft }
+        switch type { case "comment": return .dcLink; case "chat": return .dcAccent; case "ping", "pings", "dm": return Color(red: 0.55, green: 0.36, blue: 0.86); default: return .dcInkSoft }
     }
 }
 

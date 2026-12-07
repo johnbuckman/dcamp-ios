@@ -31,5 +31,14 @@ final class DMHistoryTests: XCTestCase {
         XCTAssertEqual(DcampRoute.dmDest(from: "#/pings/12"), .dm(12))
         XCTAssertNil(DcampRoute.dmMessageID(from: "#/chat?m=5"))      // a chat line, not a DM
         XCTAssertNil(DcampRoute.dmDest(from: "#/message/7"))
+        // The web's clean DM path carries the viewer's id first: the convo is the second number.
+        XCTAssertEqual(DcampRoute.dmID(from: "/dcamp/dm/5/12"), 12)
+        XCTAssertEqual(DcampRoute.dmDest(from: "/dcamp/dm/5/12?m=345"), .dmAt(12, 345))
+        XCTAssertEqual(DcampRoute.dmID(from: "/dcamp/dm/12"), 12)
+    }
+
+    func testDMSearchHitsAreRecognised() {
+        // The server's search type for a DM is "ping"; it fell through to the thread branch.
+        XCTAssertEqual(SearchHit(type: "ping", id: 345, link: "#/pings/12?m=345").typeLabel, "DM")
     }
 }

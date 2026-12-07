@@ -198,6 +198,7 @@ struct MainView: View {
             if screen == "thread" { path = [.thread(100)] }
             else if screen == "dm" { path = [.dm(7)] }
             else if screen == "dm-search" { path = [.dmAt(7, 5)] }
+            else if screen == "search" { path = [.search] }
             else if screen == "anchored-navigation" {
                 router.threadSiblings = [100, 101]
                 path = [.comment(100, 12)]

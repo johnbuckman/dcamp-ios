@@ -38,6 +38,23 @@ final class DMHistoryUITests: XCTestCase {
         XCTAssertFalse(message(app, 21).isHittable)
     }
 
+    func testTappingADMSearchResultOpensItAtTheMessage() {
+        // Regression: the server's DM hit type is "ping", which the app didn't know,
+        // so tapping the result did nothing.
+        let app = launch(screen: "search")
+        let field = app.searchFields["Search dcamp"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("history")
+        let hit = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "DM 5:")).firstMatch
+        XCTAssertTrue(hit.waitForExistence(timeout: 5))
+        XCTAssertTrue(hit.label.hasPrefix("DM"), hit.label)   // labelled DM, not THREAD
+        hit.tap()
+        let target = message(app, 5)
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: target)
+        XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 10), .completed)
+    }
+
     func testSearchResultOpensAtItsMessage() {
         let app = launch(screen: "dm-search")
         let target = message(app, 5)                       // 95 messages back: two pages to load

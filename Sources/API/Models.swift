@@ -479,13 +479,19 @@ enum DcampRoute {
         return (parts[1], parts[2])
     }
 
-    /// DM conversation id from a "/dm/123" or "/pings/123" route.
+    /// DM conversation id from "#/pings/123", "/dm/123", or the web's clean
+    /// "/dcamp/dm/<viewer's id>/123", where the conversation is the SECOND number
+    /// (dcamp.js route(): the convo is the trailing numeric segment).
     static func dmID(from route: String?) -> Int? {
         guard let route else { return nil }
         for prefix in ["dm/", "pings/", "ping/"] {
             if let r = route.range(of: prefix) {
-                let digits = route[r.upperBound...].prefix { $0.isNumber }
-                if let id = Int(digits) { return id }
+                let rest = route[r.upperBound...]
+                let digits = rest.prefix { $0.isNumber }
+                guard let first = Int(digits) else { continue }
+                let after = rest.dropFirst(digits.count)
+                if after.hasPrefix("/"), let second = Int(after.dropFirst().prefix { $0.isNumber }) { return second }
+                return first
             }
         }
         return nil
@@ -623,7 +629,7 @@ struct SearchHit: Codable {
         case "message": return "Thread"
         case "comment": return "Comment"
         case "chat": return "Chat"
-        case "pings", "dm": return "DM"
+        case "ping", "pings", "dm": return "DM"   // the server sends "ping" (dcamp.js typeLabel)
         default: return "Result"
         }
     }
