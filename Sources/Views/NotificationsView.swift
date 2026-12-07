@@ -182,7 +182,10 @@ enum PlainText {
     /// Whether composer HTML has anything to post: text, or an image / attachment on
     /// its own (a photo with no caption is a real post, as on the web).
     static func hasContent(_ html: String) -> Bool {
-        !strip(html).isEmpty || html.contains("<img") || html.contains("data-trix-attachment")
+        // An attachment counts when it points at an upload (url/href); a lone horizontal
+        // rule or empty table attachment doesn't.
+        !strip(html).isEmpty || html.contains("<img")
+            || html.range(of: "data-trix-attachment=\"[^\"]*&quot;(url|href)&quot;", options: .regularExpression) != nil
     }
 
     static func strip(_ html: String) -> String {

@@ -84,7 +84,7 @@ final class ComposerModel {
     func loadDraft() {
         guard let k = draftKey,
               let saved = UserDefaults.standard.string(forKey: defaultsKey(k)),
-              !PlainText.strip(saved).isEmpty else { return }
+              PlainText.hasContent(saved) else { return }
         loadHTML(saved)
         if Self.focusOnLoad.remove(k) != nil { focus() }
     }
@@ -98,7 +98,7 @@ final class ComposerModel {
     static func appendToDraft(key: String, html: String, focus: Bool = true) {
         let dk = "dcamp.draft.\(key)"
         let existing = UserDefaults.standard.string(forKey: dk) ?? ""
-        let merged = PlainText.strip(existing).isEmpty ? html : existing + html
+        let merged = PlainText.hasContent(existing) ? existing + html : html
         UserDefaults.standard.set(merged, forKey: dk)
         if focus { focusOnLoad.insert(key) }
     }
@@ -107,7 +107,7 @@ final class ComposerModel {
     func saveDraft() async {
         guard let k = draftKey else { return }
         let current = await currentHTML()
-        if PlainText.strip(current).isEmpty { UserDefaults.standard.removeObject(forKey: defaultsKey(k)) }
+        if !PlainText.hasContent(current) { UserDefaults.standard.removeObject(forKey: defaultsKey(k)) }
         else { UserDefaults.standard.set(current, forKey: defaultsKey(k)) }
     }
 
@@ -174,7 +174,10 @@ final class ComposerModel {
         webView?.evaluateJavaScript("dcampSetPlaceholder(\(jsString(text)))")
     }
 
-    private func jsString(_ s: String) -> String {
+    private func jsString(_ s: String) -> String { Self.jsLiteral(s) }
+
+    /// A Swift string as a JavaScript string literal.
+    nonisolated static func jsLiteral(_ s: String) -> String {
         let escaped = s
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
@@ -335,6 +338,10 @@ struct ComposerWebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
+    static func dismantleUIView(_ uiView: ComposerHostView, coordinator: Coordinator) {
+        coordinator.cancelUploads()
+    }
+
     func makeUIView(context: Context) -> ComposerHostView {
         let cfg = WKWebViewConfiguration()
         cfg.userContentController.add(context.coordinator, name: "composer")
@@ -408,39 +415,61 @@ struct ComposerWebView: UIViewRepresentable {
             model.webView?.evaluateJavaScript("window.dcampSetFontSize?.(\(fontSize))")
         }
 
+        /// Attachments the editor has handed us that haven't finished uploading, counted
+        /// from the moment one is added (before its file is read), so Send waits for it.
+        private var pending: Set<String> = [] { didSet { model.pendingUploads = pending.count } }
+        private var tasks: [String: Task<Void, Never>] = [:]
+
         /// A file the editor got from the paperclip, a paste or a drop: upload it with the
         /// app's sign-in and give the editor its URL (absolute for the preview; sending
         /// strips the host again, like a photo picked in ComposeView).
         private func upload(_ body: [String: Any]) {
-            guard let id = body["id"] as? String else { return }
-            let fail: (String) -> Void = { [weak self] message in
-                guard let self else { return }
-                model.webView?.evaluateJavaScript("dcampUploadFailed(\(Self.js(id)))")
-                model.uploadError = message
-            }
-            guard let b64 = body["data"] as? String, let data = Data(base64Encoded: b64), !data.isEmpty else {
-                fail(T("Upload failed")); return
-            }
+            guard let id = body["id"] as? String, pending.contains(id),
+                  let b64 = body["data"] as? String else { return }
             let name = (body["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "file"
             let mime = body["mime"] as? String ?? "application/octet-stream"
-            model.pendingUploads += 1
-            model.webView?.evaluateJavaScript("dcampUploadProgress(\(Self.js(id)), 50)")
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                defer { model.pendingUploads -= 1 }
+            evaluate("dcampUploadProgress(\(ComposerModel.jsLiteral(id)), 50)")
+            tasks[id] = Task { @MainActor [weak self] in
+                // Decoding a large file is slow: not on the main thread.
+                let data = await Task.detached { Data(base64Encoded: b64) }.value
+                guard let self, !Task.isCancelled else { return }
+                defer { finish(id) }
+                guard let data, !data.isEmpty else { fail(id, T("The file is empty or couldn’t be read.")); return }
                 do {
                     let url = try await ComposerModel.uploader(data, name, mime)
-                    model.webView?.evaluateJavaScript("dcampUploadDone(\(Self.js(id)), \(Self.js(AppConfig.assetBase + url)))",
-                                                      completionHandler: nil)
+                    guard !Task.isCancelled else { return }
+                    evaluate("dcampUploadDone(\(ComposerModel.jsLiteral(id)), \(ComposerModel.jsLiteral(AppConfig.assetBase + url)))") {
+                        // The editor is gone (reloaded or crashed): the URL can't be placed.
+                        [weak self] in self?.model.uploadError = T("The attachment couldn’t be added. Please try again.")
+                    }
                 } catch {
-                    fail((error as? DcampAPI.APIError)?.message ?? error.localizedDescription)
+                    if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+                    fail(id, (error as? DcampAPI.APIError)?.message ?? error.localizedDescription)
                 }
             }
         }
 
-        private static func js(_ s: String) -> String {
-            let escaped = s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-            return "\"\(escaped)\""
+        private func fail(_ id: String, _ message: String) {
+            evaluate("dcampUploadFailed(\(ComposerModel.jsLiteral(id)))")
+            model.uploadError = message
+        }
+
+        private func finish(_ id: String) {
+            pending.remove(id)
+            tasks[id] = nil
+        }
+
+        /// The editor is going away: stop its uploads rather than finish them for nobody.
+        func cancelUploads() {
+            tasks.values.forEach { $0.cancel() }
+            tasks = [:]
+            pending = []
+        }
+
+        private func evaluate(_ js: String, onError: (() -> Void)? = nil) {
+            model.webView?.evaluateJavaScript(js) { _, error in
+                if error != nil { onError?() }
+            }
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -460,10 +489,17 @@ struct ComposerWebView: UIViewRepresentable {
                 model.mentionQuery = body["q"] as? String
             case "submit":
                 model.submitRequested += 1
+            case "uploadStart":
+                if let id = body["id"] as? String { pending.insert(id) }
             case "upload":
                 upload(body)
+            case "uploadCancel":
+                if let id = body["id"] as? String { tasks[id]?.cancel(); finish(id) }
             case "uploadError":
-                model.uploadError = body["message"] as? String ?? T("Upload failed")
+                if let id = body["id"] as? String { finish(id) }
+                model.uploadError = (body["reason"] as? String) == "tooLarge"
+                    ? T("This file is too large to upload (the limit is 25 MB).")
+                    : T("The file couldn’t be read.")
             case "urltitle":
                 if let url = body["url"] as? String {
                     Task {

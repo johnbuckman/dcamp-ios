@@ -66,14 +66,53 @@ final class ComposerAttachmentTests: XCTestCase {
         XCTAssertNil(model.uploadError)
     }
 
+    private func attachmentCount(_ web: WKWebView) async throws -> Int {
+        let n = try await web.evaluateJavaScript("editorEl.editor.getDocument().getAttachments().length")
+        return (n as? Int) ?? -1
+    }
+
     func testFailedUploadRemovesTheAttachmentAndReportsIt() async throws {
-        ComposerModel.uploader = { _, _, _ in throw DcampAPI.APIError(message: "file is too large to upload", code: "http") }
+        ComposerModel.uploader = { _, _, _ in throw DcampAPI.APIError(message: "This file is too large to upload.", code: "http") }
         let (model, web) = try await editor()
         try await addFile(web)
         try await waitUntil { model.uploadError != nil && model.pendingUploads == 0 }
-        XCTAssertEqual(model.uploadError, "file is too large to upload")
-        let html = await model.currentHTML()
-        XCTAssertFalse(html.contains("data-trix-attachment"), html)
+        XCTAssertEqual(model.uploadError, "This file is too large to upload.")
+        // An unfinished attachment is never in the HTML, so look at the editor itself.
+        let left = try await attachmentCount(web)
+        XCTAssertEqual(left, 0)
+    }
+
+    func testRemovingAnAttachmentMidUploadCancelsIt() async throws {
+        var started = false, cancelled = false
+        ComposerModel.uploader = { _, _, _ in
+            started = true
+            do { try await Task.sleep(for: .seconds(30)) } catch { cancelled = true; throw error }
+            return "/support/dcamp/uploads/never.png"
+        }
+        let (model, web) = try await editor()
+        try await addFile(web)
+        // Wait for the upload itself (removing it while the file is still being read
+        // just never starts the upload, which is right too, but not what this tests).
+        try await waitUntil { model.pendingUploads == 1 && started }
+        _ = try await web.evaluateJavaScript("""
+            editorEl.editor.setSelectedRange([0, editorEl.editor.getDocument().getLength()]);
+            editorEl.editor.deleteInDirection("backward"); true
+            """)
+        try await waitUntil { model.pendingUploads == 0 && cancelled }   // Send is free again
+        XCTAssertNil(model.uploadError)                                  // a cancel isn't an error
+    }
+
+    func testPhotoOnlyDraftIsKept() async throws {
+        ComposerModel.uploader = { _, _, _ in "/support/dcamp/uploads/draft-dot.png" }
+        let (model, web) = try await editor()
+        let key = "test:photo-only-\(UUID().uuidString)"
+        defer { UserDefaults.standard.removeObject(forKey: "dcamp.draft.\(key)") }
+        model.draftKey = key
+        try await addFile(web)
+        try await waitUntil { model.pendingUploads == 0 }
+        await model.saveDraft()
+        let saved = try XCTUnwrap(UserDefaults.standard.string(forKey: "dcamp.draft.\(key)"), "photo-only draft was dropped")
+        XCTAssertTrue(saved.contains("draft-dot.png"), saved)
     }
 
     func testSendWaitsWhileAnUploadIsInFlight() async throws {
@@ -96,6 +135,9 @@ final class ComposerAttachmentTests: XCTestCase {
         XCTAssertFalse(PlainText.hasContent("<div><br></div>"))
         XCTAssertTrue(PlainText.hasContent("<div>hi</div>"))
         XCTAssertTrue(PlainText.hasContent(#"<figure data-trix-attachment="{}"><img src="/a.png"></figure>"#))
+        // A file (no <img>) counts by its url; a lone horizontal rule doesn't.
+        XCTAssertTrue(PlainText.hasContent(#"<figure data-trix-attachment="{&quot;url&quot;:&quot;/support/dcamp/uploads/a.pdf&quot;}"></figure>"#))
+        XCTAssertFalse(PlainText.hasContent(#"<figure data-trix-attachment="{&quot;contentType&quot;:&quot;application/vnd.trix.horizontal-rule&quot;}"></figure>"#))
     }
 
     private func waitUntil(_ condition: () async throws -> Bool) async throws {

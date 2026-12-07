@@ -277,15 +277,23 @@ actor DcampAPI {
         for (k, v) in ["action": "upload", "client": AppConfig.nativeClient] {
             part("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(k)\"\r\n\r\n\(v)\r\n")
         }
-        part("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: \(mime)\r\n\r\n")
+        // The name can come from the user's file now: keep it from breaking the header.
+        let safeName = filename.replacingOccurrences(of: "[\"\\r\\n\\\\]", with: "_", options: .regularExpression)
+        let safeMime = mime.range(of: "^[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+$", options: .regularExpression) != nil ? mime : "application/octet-stream"
+        part("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\nContent-Type: \(safeMime)\r\n\r\n")
         body.append(data)
         part("\r\n--\(boundary)--\r\n")
 
         let (respData, resp) = try await session.upload(for: req, from: body)
-        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw APIError(message: "Upload failed", code: "http")
+        guard let http = resp as? HTTPURLResponse else { throw APIError(message: "Upload failed", code: "http") }
+        // NaviServer rejects an oversize upload with a 413 HTML page, not JSON (dcamp.js uploadFile).
+        if http.statusCode == 413 { throw APIError(message: "This file is too large to upload.", code: "http") }
+        guard (200..<300).contains(http.statusCode) else {
+            throw APIError(message: "Upload failed (server error \(http.statusCode)).", code: "http")
         }
-        let result = try decoder.decode(UploadResult.self, from: respData)
+        guard let result = try? decoder.decode(UploadResult.self, from: respData) else {
+            throw APIError(message: "Upload failed (server error).", code: "decode")
+        }
         guard let url = result.url, !url.isEmpty else {
             throw APIError(message: result.error ?? "Upload failed", code: "upload")
         }

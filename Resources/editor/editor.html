@@ -61,7 +61,9 @@
   function post(msg) {
     if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.composer) {
       window.webkit.messageHandlers.composer.postMessage(msg);
+      return true;
     }
+    return false;
   }
 
   // Notify Swift as content changes (so it can enable/disable Post) and report the
@@ -443,20 +445,36 @@
   // answers with the URL, like dcamp.js handleTrixUpload. Until then the attachment
   // shows Trix's progress bar; a failed upload removes it.
   var uploads = {}, uploadSeq = 0;
+  // The file crosses to Swift as base64 (~1.33x), so cap it: a huge video would stall
+  // or kill the editor. Swift shows the message.
+  var MAX_UPLOAD = 25 * 1024 * 1024;
+  editorEl.addEventListener("trix-file-accept", function (e) {
+    if (e.file && e.file.size > MAX_UPLOAD) { e.preventDefault(); post({ type: "uploadError", reason: "tooLarge" }); }
+  });
   editorEl.addEventListener("trix-attachment-add", function (e) {
     var att = e.attachment, file = att.file;
     if (!file) return;                  // loaded from saved HTML, or inserted by Swift
     var id = "u" + (++uploadSeq);
     uploads[id] = att;
     att.setUploadProgress(5);
+    // Tell Swift now, not once the file is read: Send must wait from this moment, or
+    // it posts without the attachment (Trix leaves an unfinished one out of the HTML).
+    if (!post({ type: "uploadStart", id: id })) { window.dcampUploadFailed(id); return; }
     var reader = new FileReader();
     reader.onload = function () {
+      if (!uploads[id]) return;           // removed while it was being read
       var data = String(reader.result || "");
       post({ type: "upload", id: id, name: file.name || "file", mime: file.type || "application/octet-stream",
              data: data.slice(data.indexOf(",") + 1) });
     };
-    reader.onerror = function () { window.dcampUploadFailed(id); post({ type: "uploadError", message: "couldn't read the file" }); };
+    reader.onerror = function () { window.dcampUploadFailed(id); post({ type: "uploadError", id: id, reason: "read" }); };
     reader.readAsDataURL(file);
+  });
+  // Removed while still uploading: cancel it, so Send doesn't keep waiting for it.
+  editorEl.addEventListener("trix-attachment-remove", function (e) {
+    for (var id in uploads) {
+      if (uploads[id] === e.attachment) { delete uploads[id]; post({ type: "uploadCancel", id: id }); }
+    }
   });
   window.dcampUploadProgress = function (id, pct) { var a = uploads[id]; if (a) a.setUploadProgress(Math.min(99, pct)); };
   window.dcampUploadDone = function (id, url) {
