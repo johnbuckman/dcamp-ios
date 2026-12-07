@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// Full-text search across threads, comments, chat and DMs, plus people —
-/// with facets (type, forum, experts-only), sort, good matches first with a
-/// "Show N more results…" row for the weak tail, term highlighting, row
-/// metadata, and an inline "Ask Derek" answer panel.
+/// with facets (type, forum, experts-only), sort, term highlighting, row
+/// metadata, and an inline "Ask Derek" answer panel. Every match is shown, ranked,
+/// like the web (dcamp.js dropped its weak-results fold on 2026-10-26).
 struct SearchView: View {
     @Binding var path: [Dest]
     @Environment(Router.self) private var router
@@ -15,7 +15,6 @@ struct SearchView: View {
     @State private var types: Set<String> = ["messages", "comments", "chat", "pings"]
     @State private var years = 0
     @State private var sortNewest = false
-    @State private var showWeak = false          // weak-relevance tail expanded ("Show N more results…")
     @State private var selectedForum: Int? = nil
     @State private var expertsOnly = false       // all members by default; experts is opt-in
     @State private var showAllPeople = false     // People capped at peopleCap rows so results stay in view
@@ -38,13 +37,10 @@ struct SearchView: View {
         guard let f = selectedForum else { return response.results }
         return response.results.filter { $0.forumId == f }
     }
-    /// Good matches = scoring at least half the top result; the rest stay behind
-    /// the "Show N more results…" row until tapped.
+    /// Every match, ranked by the server's score (or newest first). No fold for weaker
+    /// hits: one outlier repeating a common word could hide all the real ones.
     private var visibleResults: [SearchHit] {
         var r = forumResults
-        if !showWeak, let top = r.compactMap({ $0.score }).max(), top > 0 {
-            r = r.filter { ($0.score ?? 0) >= top * 0.5 }
-        }
         if sortNewest { r.sort { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) } }
         else { r.sort { ($0.score ?? 0) > ($1.score ?? 0) } }
         return r
@@ -92,13 +88,6 @@ struct SearchView: View {
                     ForEach(visibleResults, id: \.uid) { hit in
                         Button { open(hit) } label: { SearchHitRow(hit: hit, terms: queryTerms) }
                     }
-                    let weak = forumResults.count - visibleResults.count
-                    if weak > 0 {
-                        Button { showWeak = true } label: {
-                            Text(weak == 1 ? T("Show 1 more result…") : T("Show {n} more results…").replacingOccurrences(of: "{n}", with: "\(weak)"))
-                                .dcFont(size: 14, weight: .semibold).foregroundStyle(Color.dcAccentInk)
-                        }
-                    }
                 }
             }
         }
@@ -123,10 +112,9 @@ struct SearchView: View {
         }
         .rootSheet(isPresented: $showHelp) { SearchHelpSheet() }
         #if DEBUG
-        .onAppear {   // headless harness: DCAMP_SHOT_QUERY pre-fills the query, DCAMP_SHOT_MORE=1 expands the weak tail
+        .onAppear {   // headless harness: DCAMP_SHOT_QUERY pre-fills the query
             let env = ProcessInfo.processInfo.environment
             if query.isEmpty, let q = env["DCAMP_SHOT_QUERY"] { query = q }
-            if env["DCAMP_SHOT_MORE"] == "1" { Task { try? await Task.sleep(nanoseconds: 3_000_000_000); showWeak = true } }
         }
         #endif
     }
@@ -200,10 +188,10 @@ struct SearchView: View {
             if let forums = response.forums, forums.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        DCFilterPill(icon: "square.grid.2x2", title: T("All forums"), active: selectedForum == nil) { selectedForum = nil; showWeak = false }
+                        DCFilterPill(icon: "square.grid.2x2", title: T("All forums"), active: selectedForum == nil) { selectedForum = nil }
                         ForEach(forums) { f in
                             DCFilterPill(icon: "bubble.left", title: f.name, active: selectedForum == f.id) {
-                                selectedForum = (selectedForum == f.id) ? nil : f.id; showWeak = false
+                                selectedForum = (selectedForum == f.id) ? nil : f.id
                             }
                         }
                     }
@@ -243,7 +231,7 @@ struct SearchView: View {
             if Task.isCancelled { return }
             searching = true; defer { searching = false }
             let t = types.isEmpty ? "messages,comments,chat,pings" : types.joined(separator: ",")
-            if let r = try? await api.search(q, types: t, years: years) { response = r; selectedForum = nil; showWeak = false; showAllPeople = false }
+            if let r = try? await api.search(q, types: t, years: years) { response = r; selectedForum = nil; showAllPeople = false }
         }
     }
 
@@ -341,7 +329,7 @@ struct SearchHelpSheet: View {
                 Section(T("Tips")) {
                     Label(T("Type two or more letters to search."), systemImage: "textformat")
                     Label(T("Filter by Threads, Comments, Chat or DMs."), systemImage: "line.3.horizontal.decrease")
-                    Label(T("Sort by relevance or newest; weaker hits wait behind “Show more results”."), systemImage: "arrow.up.arrow.down")
+                    Label(T("Sort by relevance or newest."), systemImage: "arrow.up.arrow.down")
                     Label(T("“Experts only” narrows people to recognised experts."), systemImage: "star.fill")
                     Label(T("Ask Derek for an AI answer drawn from the whole forum."), systemImage: "sparkles")
                 }
