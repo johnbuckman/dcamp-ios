@@ -12,6 +12,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         UserActivity.install()   // pollers back off while nobody is using the app
+        #if targetEnvironment(macCatalyst)
+        UIApplication.installArrowKeyRepeat()   // held arrow keys repeat in text fields (ArrowKeyRepeat.swift)
+        #endif
 
         // If launched from a notification, stash the route so the web view can apply it.
         if let payload = launchOptions?[.remoteNotification] as? [AnyHashable: Any],

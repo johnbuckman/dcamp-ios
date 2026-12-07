@@ -144,6 +144,13 @@ are in Claude's private memory / ask John — deliberately not in this repo.
     `navigationDestination`s need `.modifier(DCTextSizePreference())`. UIKit can keep a presentation's
     environment apart from the presenter's, so a plain sheet silently ignores My settings → Text size.
     Custom point sizes use `dcFont(size:)` (scales with Dynamic Type), not `.font(.system(size:))`.
+17. **Mac Catalyst: held arrow keys don't repeat in text fields** (macOS 27, Apple bug).
+    The system keeps reporting the held key (a "stationary" press every ~85 ms) but
+    UITextField / UITextView ignore it, even in a bare SwiftUI app. `ArrowKeyRepeat.swift`
+    moves the cursor itself at the user's Key Repeat rate. It hooks `sendEvent` on the
+    app's real class at launch, because SwiftUI ignores `NSPrincipalClass` (it always runs
+    `SwiftUIApplication`) and window gesture recognizers never see key presses. If Apple
+    fixes this, the cursor will move twice as fast: delete the file and its one call.
 
 ---
 
