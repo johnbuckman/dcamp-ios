@@ -182,16 +182,18 @@ enum Inline {
                    "&ndash;": "–", "&hellip;": "…", "&rsquo;": "’", "&lsquo;": "‘",
                    "&ldquo;": "“", "&rdquo;": "”"]
         for (k, v) in map { r = r.replacingOccurrences(of: k, with: v) }
-        // numeric entities &#NNN;
+        // numeric entities: decimal &#NNN; and hex &#xHHHH; (both are valid HTML)
         if r.contains("&#") {
             let ns = r as NSString
-            let re = try? NSRegularExpression(pattern: "&#(\\d+);")
+            let re = try? NSRegularExpression(pattern: "&#([xX][0-9A-Fa-f]+|\\d+);")
             if let re {
                 var result = ""
                 var last = 0
                 for m in re.matches(in: r, range: NSRange(location: 0, length: ns.length)) {
                     result += ns.substring(with: NSRange(location: last, length: m.range.location - last))
-                    if let code = Int(ns.substring(with: m.range(at: 1))), let scalar = Unicode.Scalar(code) {
+                    let num = ns.substring(with: m.range(at: 1))
+                    let code = num.first == "x" || num.first == "X" ? Int(num.dropFirst(), radix: 16) : Int(num)
+                    if let code, let scalar = Unicode.Scalar(code) {
                         result.append(Character(scalar))
                     }
                     last = m.range.location + m.range.length

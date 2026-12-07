@@ -242,6 +242,80 @@ struct Envelope: Codable {
 
 // MARK: - Reactions (boosts)
 
+/// `reactions_feed`: your posts and comments that got reactions in the past 30 days,
+/// one group per post, newest first (dcamp.js viewReactions).
+struct ReactionsFeed: Decodable {
+    var groups: [ReactionGroup] = []
+    private enum CodingKeys: String, CodingKey { case groups }
+    init(groups: [ReactionGroup] = []) { self.groups = groups }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        groups = (try? c.decodeIfPresent([ReactionGroup].self, forKey: .groups)) ?? []
+    }
+}
+
+struct ReactionGroup: Decodable, Identifiable {
+    var type: String?               // "message" or "comment"
+    var subject: String?
+    var snippet: String?
+    var route: String?
+    var count = 0
+    var new = 0                     // reactions since the roundup was last cleared
+    var lastAt: Int?
+    var reactors: [Reactor] = []
+    var id: String { (route ?? "") + "|" + (subject ?? "") }
+
+    private enum CodingKeys: String, CodingKey { case type, subject, snippet, route, count, new, lastAt, reactors }
+    init(type: String? = nil, subject: String? = nil, snippet: String? = nil, route: String? = nil,
+         count: Int = 0, new: Int = 0, lastAt: Int? = nil, reactors: [Reactor] = []) {
+        self.type = type; self.subject = subject; self.snippet = snippet; self.route = route
+        self.count = count; self.new = new; self.lastAt = lastAt; self.reactors = reactors
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = try? c.decodeIfPresent(String.self, forKey: .type)
+        subject = try? c.decodeIfPresent(String.self, forKey: .subject)
+        snippet = try? c.decodeIfPresent(String.self, forKey: .snippet)
+        route = try? c.decodeIfPresent(String.self, forKey: .route)
+        count = Reactor.number(c, .count)
+        new = Reactor.number(c, .new)
+        lastAt = try? c.decodeIfPresent(Int.self, forKey: .lastAt)
+        reactors = (try? c.decodeIfPresent([Reactor].self, forKey: .reactors)) ?? []
+    }
+}
+
+struct Reactor: Decodable, Identifiable {
+    var person: Person?
+    var content = ""                // the reaction: emoji, "fa:name" or a short note
+    var isNew = false
+    var createdAt: Int?
+    var id: String { "\(person?.id ?? 0)|\(content)|\(createdAt ?? 0)" }
+    var display: String { Boost(content: content).display }
+    /// A text note rather than an emoji or icon (dcamp.js isTextBoost).
+    var isTextNote: Bool { !content.hasPrefix("fa:") && display.contains(where: { $0.isASCII && ($0.isLetter || $0.isNumber) }) }
+
+    private enum CodingKeys: String, CodingKey { case person, content, new, createdAt }
+    init(person: Person? = nil, content: String = "", isNew: Bool = false, createdAt: Int? = nil) {
+        self.person = person; self.content = content; self.isNew = isNew; self.createdAt = createdAt
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        person = try? c.decodeIfPresent(Person.self, forKey: .person)
+        content = (try? c.decodeIfPresent(String.self, forKey: .content)) ?? ""
+        isNew = Self.number(c, .new) != 0
+        createdAt = try? c.decodeIfPresent(Int.self, forKey: .createdAt)
+    }
+
+    /// A count or flag the server may send as a number, a bool or a string (the web
+    /// only tests truthiness), read without failing the payload around it.
+    static func number<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) -> Int {
+        if let n = try? c.decodeIfPresent(Int.self, forKey: key) { return n }
+        if let b = try? c.decodeIfPresent(Bool.self, forKey: key) { return b ? 1 : 0 }
+        if let s = try? c.decodeIfPresent(String.self, forKey: key) { return Int(s) ?? (s == "true" ? 1 : 0) }
+        return 0
+    }
+}
+
 struct Boost: Codable, Identifiable {
     var content: String = ""     // HTML-entity emoji, "fa:name", or a short text note
     var count: Int = 0
@@ -502,6 +576,14 @@ enum DcampRoute {
     static func chatLineID(from route: String?) -> Int? {
         guard isChat(route), let route, let r = route.range(of: "m=") else { return nil }
         return Int(route[r.upperBound...].prefix { $0.isNumber })
+    }
+
+    /// The topic a route opens: at its comment for "#/message/7?c=9" (a reply, a
+    /// mention or a reaction in a comment), else at the top.
+    static func topicDest(_ route: String?) -> Dest? {
+        guard let id = messageID(from: route) else { return nil }
+        if let cid = commentID(from: route), cid > 0 { return .comment(id, cid) }
+        return .thread(id)
     }
 
     /// Comment anchor from "?c=NN" in a route.

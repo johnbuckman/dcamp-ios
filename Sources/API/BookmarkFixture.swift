@@ -67,6 +67,12 @@ actor BookmarkFixtureServer {
                                        commentCount: count, body: "<p>A post for testing the bookmark menu.</p>", author: BookmarkFixture.author),
                 comments: collapsed ? Array(comments.prefix(5)) + Array(comments.suffix(5)) : comments,
                 collapsed: collapsed ? 1 : 0, total: count, head: 5, tail: 5))
+        case "reactions_feed":
+            // Two of your posts got reactions: one with a new one since the roundup.
+            let now = Int(Date().timeIntervalSince1970)
+            return Data(##"{"ok":true,"groups":[{"type":"message","subject":"Bookmark fixture post","snippet":"A post for testing the bookmark menu.","route":"#/message/100","count":2,"new":1,"last_at":\##(now - 3600),"reactors":[{"person":{"id":-6,"name":"Other member"},"content":"&#x1F44D;","new":1,"created_at":\##(now - 3600)},{"person":{"id":-7,"name":"Third member"},"content":"Great tip","new":0,"created_at":\##(now - 86400)}]},{"type":"comment","subject":"Grinder settings","route":"#/message/100?c=12","count":1,"new":0,"last_at":\##(now - 172800),"reactors":[{"person":{"id":-6,"name":"Other member"},"content":"fa:star","new":0}]}]}"##.utf8)
+        case "activity_read":
+            return Data(#"{"ok":true}"#.utf8)
         default:
             throw failure()
         }

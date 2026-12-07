@@ -152,6 +152,8 @@ actor DcampAPI {
     }
     /// Mark feed rows read. `ids` = the rows' notif ids (CSV); `boosts` clears the
     /// reaction roundup. Both empty/false = mark EVERYTHING read.
+    func reactionsFeed() async throws -> ReactionsFeed { try await call("reactions_feed") }
+
     func activityRead(ids: String = "", boosts: Bool = false) async {
         var p = ["ids": ids]
         if boosts { p["boosts"] = "1" }
