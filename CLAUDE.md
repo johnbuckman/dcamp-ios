@@ -144,11 +144,14 @@ are in Claude's private memory / ask John — deliberately not in this repo.
     `navigationDestination`s need `.modifier(DCTextSizePreference())`. UIKit can keep a presentation's
     environment apart from the presenter's, so a plain sheet silently ignores My settings → Text size.
     Custom point sizes use `dcFont(size:)` (scales with Dynamic Type), not `.font(.system(size:))`.
-17. **Mac Catalyst: held arrow keys don't repeat in text fields** (macOS 27, Apple bug).
+17. **Mac Catalyst: held arrow and Delete keys don't repeat** (macOS 27, Apple bug).
     The system keeps reporting the held key (a `.stationary` press every ~85 ms) but
-    UITextField ignores it, even in a bare SwiftUI app. `ArrowKeyRepeat.swift` moves the
-    cursor itself at the user's Key Repeat rate, in UITextField / UITextView only (not the web
-    composer), keeping ⇧ anchors, ↑/↓ columns and IME composition intact. It hooks `sendEvent`
+    UITextField and WebKit ignore it, even in a bare SwiftUI app. `ArrowKeyRepeat.swift` repeats
+    ←→↑↓ and ⌫/⌦ itself at the user's Key Repeat rate, keeping ⇧ anchors, ↑/↓ columns and IME
+    composition intact. In the web composer the repeats run in the page (`editor.html`
+    `dcampRepeatKey`, through Trix), never as native edits on the WKWebView (deadlock risk), and
+    the page cancels WebKit's own `repeat` keydowns. Find the focused view from `UIPress.responder`:
+    a nil-targeted action skips WebKit's content view and lands on the WKWebView. It hooks `sendEvent`
     on the app's real class at launch: SwiftUI ignores `NSPrincipalClass` (it always runs
     `SwiftUIApplication`), and a window gesture recognizer didn't receive key presses. If
     something else moves the cursor mid-repeat (what an Apple fix would look like) it turns
