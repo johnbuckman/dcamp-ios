@@ -18,6 +18,14 @@ struct ThreadDetailView: View {
     @State private var message: MessageDetail?
     @State private var comments: [Comment] = []
     @State private var lastVisit: Int?
+    /// lastVisit as it was when this topic was opened. Every `message` call records a
+    /// new visit, so a later load (Load all, after an edit) returns "a few seconds ago"
+    /// and would hide the since-last-visit divider; keep the first one per topic.
+    @State private var lastVisitFor: Int?
+    /// Where the topic opened (top / first unread / bottom), decided once after its
+    /// first load. Recomputing it each render made "No new messages" appear after
+    /// Load all or a filter change even though the replies were unread.
+    @State private var entryPosition: ThreadReadingPosition?
     @State private var showAll = false          // "Load all messages" pressed for this thread
     @State private var collapsedTotal: Int?     // real comment count while the server sent a collapsed window
     @State private var collapsedHead = 10       // how many of `comments` are the head (the rest is the tail)
@@ -114,7 +122,7 @@ struct ThreadDetailView: View {
                         }
                         .dcCard(padding: 4)
                     }
-                    if initialReadingPosition == .bottom {
+                    if entryPosition == .bottom {
                         Label(T("No new messages"), systemImage: "checkmark.circle")
                             .font(.subheadline).foregroundStyle(Color.dcMuted)
                             .frame(maxWidth: .infinity).padding(.vertical, 8)
@@ -205,12 +213,14 @@ struct ThreadDetailView: View {
             Button(T("Keep it here"), role: .cancel) {}
         } message: { Text(T("This comment looks like it’s about something else. Move it to its own thread?")) }
         .task(id: currentID) {
+            entryPosition = nil
             await load()
+            entryPosition = initialReadingPosition
             // Deep links take priority, then unread replies. Already-read topics
             // open at the end, where the caught-up message makes their state clear.
             try? await Task.sleep(nanoseconds: 350_000_000)
             guard !Task.isCancelled else { return }
-            switch initialReadingPosition {
+            switch entryPosition ?? .top {
             case .comment(let id):
                 withAnimation { proxy.scrollTo("c-\(id)", anchor: commentAnchor == id ? .center : .top) }
             case .bottom:
@@ -486,7 +496,7 @@ struct ThreadDetailView: View {
             bookmarks.applyThread(resp.bookmarks, messageID: requestedID, at: revision)
             message = resp.message
             comments = resp.comments ?? []
-            lastVisit = resp.lastVisit
+            if lastVisitFor != requestedID { lastVisit = resp.lastVisit; lastVisitFor = requestedID }
             applyCollapse(resp)
         }
     }

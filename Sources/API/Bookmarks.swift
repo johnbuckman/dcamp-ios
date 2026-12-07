@@ -69,6 +69,9 @@ final class BookmarkListState {
 @MainActor @Observable
 final class BookmarksStore {
     let recent = BookmarkListState(limit: 15)
+    /// bookmarks_list returns at most 200 rows by default; a full list shorter than
+    /// this is treated as complete (the margin covers rows it filters out after the cap).
+    static let fullListCompleteBelow = 180
     let all = BookmarkListState()
     private(set) var pending: BookmarkTarget?
     private(set) var revision = 0
@@ -110,10 +113,20 @@ final class BookmarksStore {
             list.hasLoaded = true
             if list.limit == nil {
                 // A fresh full list also updates menus for threads already visited.
+                // bookmarks_list stops at 200 rows (then drops hidden ones), so a long
+                // list may be cut off and a missing bookmark may still exist: then only
+                // add. A list well under the cap is complete, so it can remove too.
+                let complete = result.items.count < Self.fullListCompleteBelow
                 for mid in Array(threads.keys) {
                     let items = result.items.filter { $0.messageId == mid }
-                    threads[mid] = ThreadBookmarks(m: items.contains { $0.commentId == 0 } ? 1 : 0,
-                                                    c: items.compactMap { $0.commentId > 0 ? $0.commentId : nil })
+                    let listedPost = items.contains { $0.commentId == 0 }
+                    let listed = items.compactMap { $0.commentId > 0 ? $0.commentId : nil }
+                    if complete {
+                        threads[mid] = ThreadBookmarks(m: listedPost ? 1 : 0, c: listed)
+                    } else if !items.isEmpty, let cur = threads[mid] {
+                        threads[mid] = ThreadBookmarks(m: (cur.m != 0 || listedPost) ? 1 : 0,
+                                                        c: cur.c + listed.filter { !cur.c.contains($0) })
+                    }
                 }
             }
         } catch {

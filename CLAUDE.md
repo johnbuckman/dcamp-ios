@@ -136,8 +136,14 @@ are in Claude's private memory / ask John — deliberately not in this repo.
     person card) close normally. Ruled out: the sheet's content, its `NavigationStack`/toolbar, the
     animation, `.refreshable`, the `UINavigationController` extension, the v1.26 idle watchers.
     `rootSheet` / `rootFullScreenCover` (RootSheet.swift) hand the presentation to MainView's
-    `RootPresenter` on the Mac and are the plain modifiers on iOS; views outside the stack (inside a
-    sheet) have no presenter and present locally. Anchored popovers (emoji picker) can't move.
+    `RootPresenter` on the Mac and are `dcSheet` / `dcFullScreenCover` on iOS; views outside the stack
+    (inside a sheet) have no presenter and present locally. Anchored popovers (emoji picker) can't move.
+16. **Every presentation needs the text-size preference.** Never add a plain `.sheet` /
+    `.fullScreenCover`: a pushed screen uses `rootSheet` / `rootFullScreenCover` (gotcha 15), MainView
+    and views inside sheets use `dcSheet` / `dcFullScreenCover`, and popover content and new
+    `navigationDestination`s need `.modifier(DCTextSizePreference())`. UIKit can keep a presentation's
+    environment apart from the presenter's, so a plain sheet silently ignores My settings → Text size.
+    Custom point sizes use `dcFont(size:)` (scales with Dynamic Type), not `.font(.system(size:))`.
 
 ---
 

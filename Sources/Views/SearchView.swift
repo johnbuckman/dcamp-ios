@@ -67,8 +67,10 @@ struct SearchView: View {
                         Button { router.personID = person.id } label: {
                             HStack(spacing: 10) {
                                 Avatar(person: person, size: 32)
-                                Text(person.name).foregroundStyle(Color.dcInk)
-                                MachineBadge(person: person)
+                                Text(person.name).foregroundStyle(Color.dcInk).lineLimit(1)
+                                // one-line row: keep the badge on one line, truncate the name
+                                // (MachineBadge wraps only inside AuthorLine's FlowLayout)
+                                MachineBadge(person: person).lineLimit(1).fixedSize()
                                 Spacer()
                                 if isExpert(person.id) {
                                     Image(systemName: "star.fill").font(.caption2).foregroundStyle(Color.dcAccent)

@@ -268,9 +268,9 @@ struct MentionOverlay: View {
                             Button { model.insertMention(id: p.id, name: p.name) } label: {
                                 HStack(spacing: 8) {
                                     Avatar(person: p, size: 24)
-                                    Text(p.name).foregroundStyle(Color.dcInk)
+                                    Text(p.name).foregroundStyle(Color.dcInk).lineLimit(1)
                                     Spacer()
-                                    MachineBadge(person: p)
+                                    MachineBadge(person: p).lineLimit(1).fixedSize()
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 7)
                                 .contentShape(Rectangle())
