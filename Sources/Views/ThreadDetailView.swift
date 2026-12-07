@@ -42,11 +42,12 @@ struct ThreadDetailView: View {
     @State private var showOfftopic = false
     @State private var composeError: String?
     @State private var bookmarkError: String?
-    @State private var notice: String?          // short confirmation bar: bookmark, follow, status
+    @State private var bookmarkNotice: String?          // short confirmation bar: bookmark, follow, status
     @State private var following: Bool?          // nil = not offered (signed out / older server)
     @State private var followBusy = false
     @State private var statusBusy = false
-    @State private var actionError: (title: String, message: String)?
+    @State private var actionError: String?
+    @State private var actionErrorTitle = ""
 
     private let api = DcampAPI.shared
 
@@ -143,26 +144,21 @@ struct ThreadDetailView: View {
         .overlay { if loading && message == nil { ProgressView() } }
         .navigationTitle(message?.displaySubject ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .alert(T("Couldn’t post"), isPresented: Binding(get: { composeError != nil }, set: { if !$0 { composeError = nil } })) {
-            Button(T("OK")) { composeError = nil }
-        } message: { Text(composeError ?? "") }
-        .alert(T("Couldn’t update bookmark"), isPresented: Binding(get: { bookmarkError != nil }, set: { if !$0 { bookmarkError = nil } })) {
-            Button(T("OK")) { bookmarkError = nil }
-        } message: { Text(bookmarkError ?? "") }
-        .alert(actionError?.title ?? "", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
-            Button(T("OK")) { actionError = nil }
-        } message: { Text(actionError?.message ?? "") }
+        // errorAlert (Components.swift) keeps this modifier chain light enough to type-check.
+        .errorAlert(T("Couldn’t post"), message: $composeError)
+        .errorAlert(T("Couldn’t update bookmark"), message: $bookmarkError)
+        .errorAlert(actionErrorTitle, message: $actionError)
         .overlay(alignment: .bottom) {
-            if let notice {
-                Text(notice).font(.subheadline.weight(.semibold))
+            if let bookmarkNotice {
+                Text(bookmarkNotice).font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.dcInk).padding(12)
                     .background(Color.dcPanel, in: Capsule()).shadow(radius: 4).padding(12)
-                    .accessibilityIdentifier("thread-notice")
+                    .accessibilityIdentifier("bookmark-notice")
             }
         }
-        .task(id: notice) {
-            guard notice != nil else { return }
-            do { try await Task.sleep(for: .seconds(2)); notice = nil } catch {}
+        .task(id: bookmarkNotice) {
+            guard bookmarkNotice != nil else { return }
+            do { try await Task.sleep(for: .seconds(2)); bookmarkNotice = nil } catch {}
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -403,7 +399,7 @@ struct ThreadDetailView: View {
             Task {
                 do {
                     try await bookmarks.set(target, on: !saved)
-                    notice = saved ? T("Bookmark removed") : T("Bookmarked")
+                    bookmarkNotice = saved ? T("Bookmark removed") : T("Bookmarked")
                 } catch { bookmarkError = error.localizedDescription }
             }
         } label: {
@@ -521,7 +517,7 @@ struct ThreadDetailView: View {
                 } else {
                     await load()   // no category in the reply: don't keep the old id (an edit would restore it)
                 }
-                notice = T("Status updated")
+                bookmarkNotice = T("Status updated")
             } catch { fail(T("Couldn’t update status"), error) }
         }
     }
@@ -529,7 +525,8 @@ struct ThreadDetailView: View {
     /// Show a failed action, or sign out if the login has expired (like ShareToDMView).
     private func fail(_ title: String, _ error: Error) {
         if let e = error as? DcampAPI.APIError, e.isAuthLost { Task { await session.authLost() }; return }
-        actionError = (title, (error as? DcampAPI.APIError)?.message ?? error.localizedDescription)
+        actionErrorTitle = title
+        actionError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription
     }
     private func toggleFollow() {
         guard let on = following, !followBusy else { return }
@@ -541,7 +538,7 @@ struct ThreadDetailView: View {
                 let now = try await api.threadFollow(id: topic, follow: !on)
                 guard currentID == topic else { return }   // moved on to another topic meanwhile
                 following = now
-                notice = now ? T("Following this thread.")
+                bookmarkNotice = now ? T("Following this thread.")
                     : T("You won’t be notified about this thread any more, and it’s left out of your summaries.")
             } catch { fail(T("Couldn’t follow thread"), error) }
         }

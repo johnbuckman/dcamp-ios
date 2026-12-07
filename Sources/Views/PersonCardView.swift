@@ -56,9 +56,7 @@ struct PersonCardView: View {
                 guard notice != nil else { return }
                 do { try await Task.sleep(for: .seconds(3)); notice = nil } catch {}
             }
-            .alert(actionError?.title ?? "", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
-                Button(T("OK")) { actionError = nil }
-            } message: { Text(actionError?.message ?? "") }
+            .errorAlert(actionErrorTitle, message: $actionError)
             .navigationTitle(card?.person.name ?? T("Profile"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(T("Done")) { dismiss() } } }
@@ -71,7 +69,8 @@ struct PersonCardView: View {
     @State private var reportReason = ""
     @State private var busy = false
     @State private var notice: String?
-    @State private var actionError: (title: String, message: String)?
+    @State private var actionError: String?
+    @State private var actionErrorTitle = ""
     @State private var opening = false
 
     /// Your own card offers no Message / Mute / Report, like the web.
@@ -117,7 +116,8 @@ struct PersonCardView: View {
     /// Show a failed action, or sign out if the login has expired (like ShareToDMView).
     private func fail(_ title: String, _ error: Error) {
         if let e = error as? DcampAPI.APIError, e.isAuthLost { Task { await session.authLost() }; return }
-        actionError = (title, (error as? DcampAPI.APIError)?.message ?? error.localizedDescription)
+        actionErrorTitle = title
+        actionError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription
     }
 
     private func toggleMute(_ card: PersonCard) {
