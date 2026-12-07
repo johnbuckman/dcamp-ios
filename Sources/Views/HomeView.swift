@@ -131,6 +131,7 @@ struct ForumsHomeView: View {
                     .accessibilityIdentifier("recent-activity")
                     Button { showEmailSummaries = true } label: {
                         Text(T("Email summaries") + " →").dcFont(size: 14).foregroundStyle(Color.dcMuted)
+                            .padding(.vertical, 7)   // the row aligns tops: match the pills' height
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("email-summaries")
