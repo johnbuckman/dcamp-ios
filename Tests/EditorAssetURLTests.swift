@@ -23,5 +23,7 @@ final class EditorAssetURLTests: XCTestCase {
         let loaded = AppConfig.absolutizeOwnAssets(raw)
         XCTAssertTrue(loaded.contains(#""url":"\#(AppConfig.assetBase)/support/dcamp/uploads/b.jpg""#))
         XCTAssertTrue(loaded.contains("src='\(AppConfig.assetBase)/support/dcamp/uploads/b.jpg'"))
+        // And back: whatever form it was loaded in, it's stored host-relative again.
+        XCTAssertEqual(AppConfig.relativizeOwnAssets(loaded), raw)
     }
 }

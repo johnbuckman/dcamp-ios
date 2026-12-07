@@ -22,5 +22,12 @@ final class OfftopicDecodingTests: XCTestCase {
 
     func testMoveReadsNewMessageID() throws {
         XCTAssertEqual(try decode(#"{"ok":true,"new_message_id":12650}"#, as: OfftopicMoveResult.self).newMessageId, 12650)
+        XCTAssertEqual(try decode(#"{"ok":true,"new_message_id":"12650"}"#, as: OfftopicMoveResult.self).newMessageId, 12650)
+        XCTAssertNil(try decode(#"{"ok":true}"#, as: OfftopicMoveResult.self).newMessageId)
+    }
+
+    func testSuggestAcceptsAStringFlagLikeTheWeb() throws {
+        XCTAssertTrue(try decode(#"{"offtopic":"1"}"#, as: OfftopicSuggest.self).suggested)
+        XCTAssertFalse(try decode(#"{"offtopic":"0"}"#, as: OfftopicSuggest.self).suggested)
     }
 }

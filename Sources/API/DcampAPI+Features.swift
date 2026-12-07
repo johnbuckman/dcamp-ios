@@ -59,8 +59,8 @@ extension DcampAPI {
     func offtopicSuggest(commentID: Int) async -> OfftopicSuggest {
         (try? await call("offtopic_suggest", ["comment_id": String(commentID)])) ?? OfftopicSuggest()
     }
-    func offtopicMove(commentID: Int, subject: String) async -> OfftopicMoveResult {
-        (try? await call("offtopic_move", ["comment_id": String(commentID), "subject": subject])) ?? OfftopicMoveResult()
+    func offtopicMove(commentID: Int, subject: String) async throws -> OfftopicMoveResult {
+        try await call("offtopic_move", ["comment_id": String(commentID), "subject": subject])
     }
     func derekSearchStart(_ query: String) async -> DerekStart {
         (try? await call("derek_search_start", ["q": query])) ?? DerekStart()

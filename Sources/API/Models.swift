@@ -301,14 +301,26 @@ struct OfftopicSuggest: Decodable {
         ok = try? c.decodeIfPresent(Bool.self, forKey: .ok)
         if let b = try? c.decodeIfPresent(Bool.self, forKey: .offtopic) { suggested = b }
         else if let n = try? c.decodeIfPresent(Int.self, forKey: .offtopic) { suggested = n != 0 }
+        else if let t = try? c.decodeIfPresent(String.self, forKey: .offtopic) { suggested = t == "1" || t == "true" }
         subject = try? c.decodeIfPresent(String.self, forKey: .subject)
         reason = try? c.decodeIfPresent(String.self, forKey: .reason)
     }
 }
 
-struct OfftopicMoveResult: Codable {
+struct OfftopicMoveResult: Decodable {
     var ok: Bool?
+    /// The new thread; lenient (a number or a numeric string), since a decode failure
+    /// here would read as a failed move after the server had already moved it.
     var newMessageId: Int?
+
+    init(newMessageId: Int? = nil) { self.newMessageId = newMessageId }
+    private enum CodingKeys: String, CodingKey { case ok, newMessageId }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try? c.decodeIfPresent(Bool.self, forKey: .ok)
+        newMessageId = (try? c.decodeIfPresent(Int.self, forKey: .newMessageId))
+            ?? (try? c.decodeIfPresent(String.self, forKey: .newMessageId)).flatMap { $0.flatMap(Int.init) }
+    }
 }
 
 struct DerekStart: Codable {

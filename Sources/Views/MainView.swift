@@ -142,8 +142,13 @@ struct MainView: View {
         Binding(get: { router.personID.map(PersonRef.init) }, set: { router.personID = $0?.id })
     }
 
-    /// Search, as in the web's top bar (index.html `#search-link`). Never stacks a second Search screen.
-    private func openSearch() { if path.last != .search { path.append(.search) } }
+    /// Search, as in the web's top bar (index.html `#search-link`). With Search already in
+    /// the stack (Search → a result → Search), go back to it, query and results intact,
+    /// rather than stack an empty second one.
+    private func openSearch() {
+        if let i = path.lastIndex(of: .search) { path.removeSubrange((i + 1)...) }
+        else { path.append(.search) }
+    }
 
     private var searchButton: some View {
         Button(action: openSearch) {

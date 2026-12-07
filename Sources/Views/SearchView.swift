@@ -26,6 +26,7 @@ struct SearchView: View {
     @State private var derekTask: Task<Void, Never>?
     @State private var showHelp = false
     @State private var searchActive = false     // the search field has focus
+    @State private var searchError: String?
 
     private let api = DcampAPI.shared
     // NB: the server's DM search facet key is "pings" (not "dms").
@@ -100,6 +101,7 @@ struct SearchView: View {
             // (A short wait: activating it mid-push is ignored.)
             guard query.isEmpty else { return }
             try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
             searchActive = true
         }
         .onChange(of: query) { _, q in schedule(q); derekAnswer = nil; derekTask?.cancel(); derekLoading = false }
@@ -208,6 +210,9 @@ struct SearchView: View {
     @ViewBuilder private var emptyState: some View {
         if searching {
             ProgressView()
+        } else if query.count >= 2, let searchError {
+            ContentUnavailableView(T("Search failed"), systemImage: "exclamationmark.triangle",
+                                   description: Text(searchError))
         } else if query.count >= 2 && visibleResults.isEmpty && visiblePeople.isEmpty {
             ContentUnavailableView.search(text: query)
         } else if query.count < 2 {
@@ -241,7 +246,16 @@ struct SearchView: View {
             if Task.isCancelled { return }
             searching = true; defer { searching = false }
             let t = types.isEmpty ? "messages,comments,chat,pings" : types.joined(separator: ",")
-            if let r = try? await api.search(Self.serverQuery(q), types: t, years: years) { response = r; selectedForum = nil; showAllPeople = false }
+            do {
+                let r = try await api.search(Self.serverQuery(q), types: t, years: years)
+                guard !Task.isCancelled else { return }   // a newer query has taken over
+                response = r; selectedForum = nil; showAllPeople = false; searchError = nil
+            } catch {
+                if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+                // Don't leave the previous query's results under the new text.
+                response = SearchResponse()
+                searchError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription
+            }
         }
     }
 
