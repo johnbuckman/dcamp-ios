@@ -411,6 +411,10 @@ struct ComposerWebView: UIViewRepresentable {
                 model.mentionQuery = body["q"] as? String
             case "submit":
                 model.submitRequested += 1
+            case "keyrepeat":
+                #if targetEnvironment(macCatalyst)
+                ArrowKeyRepeater.shared.webRepeatsNatively()
+                #endif
             case "urltitle":
                 if let url = body["url"] as? String {
                     Task {

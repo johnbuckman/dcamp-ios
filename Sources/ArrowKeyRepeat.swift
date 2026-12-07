@@ -1,4 +1,5 @@
 import UIKit
+import WebKit
 import os
 
 #if targetEnvironment(macCatalyst)
@@ -12,14 +13,18 @@ import os
 // gesture recognizer on the window didn't receive key presses, so at launch we
 // interpose on sendEvent of the app's actual class. Every event still reaches the
 // original. We look at every key press (any new key ends a repeat), and while an
-// arrow is held in a UITextField or UITextView we move the cursor ourselves at the
-// user's Key Repeat delay and rate.
+// arrow or Delete (⌫/⌦) is held in a UITextField or UITextView we move the cursor or
+// delete ourselves at the user's Key Repeat delay and rate. In the web composer
+// (Trix in a WKWebView) the same keys are repeated in JavaScript (editor.html
+// dcampRepeatKey): native edit commands on a WKWebView can deadlock on Catalyst
+// (see ComposerKeyMonitor).
 //
 // A repeat ends on key-up/cancel, any other key-down (modifiers included), the
 // app resigning active, the field losing focus, the system's held-key reports
 // stopping (a lost key-up), or something else moving the cursor between our steps.
 // That last one also switches the workaround off for the session: it is what an
-// Apple fix would look like (CLAUDE.md gotcha 17).
+// Apple fix would look like (CLAUDE.md gotcha 17). In the composer the sign is a
+// keydown with `repeat` set reaching the page (webRepeatsNatively).
 
 private let log = Logger(subsystem: "com.decentespresso.dcamp", category: "ArrowKeyRepeat")
 
@@ -67,6 +72,12 @@ final class ArrowKeyRepeater {
     /// Set when something other than us moved the cursor during a repeat (Apple
     /// fixed the bug, or a different idiom repeats natively): no more repeats.
     private(set) var disabledForSession = false
+    /// The same for the web composer: WebKit delivered a repeating keydown itself.
+    private(set) var webDisabledForSession = false
+
+    /// Where the held key is being repeated.
+    private weak var webView: WKWebView?   // set: the composer, in JavaScript; nil: a native field
+    private var lastLength: Int?           // document length after our last step (native fields)
 
     private var timer: Timer?
     private(set) var heldKey: UIKeyboardHIDUsage?
@@ -118,27 +129,70 @@ final class ArrowKeyRepeater {
     func startRepeat(in field: UIResponder, keyCode: UIKeyboardHIDUsage, modifiers: UIKeyModifierFlags,
                      scheduleTimer: Bool = true) -> Bool {
         let vertical = keyCode == .keyboardUpArrow || keyCode == .keyboardDownArrow
-        guard !disabledForSession,
-              [.keyboardLeftArrow, .keyboardRightArrow, .keyboardUpArrow, .keyboardDownArrow].contains(keyCode),
+        let delete = Self.isDelete(keyCode)
+        guard [.keyboardLeftArrow, .keyboardRightArrow, .keyboardUpArrow, .keyboardDownArrow].contains(keyCode) || delete,
               modifiers.isDisjoint(with: [.command, .control]),     // ⌘/⌃ jump to an end: nothing to repeat
+              !(delete && modifiers.contains(.alternate))           // ⌥⌫/⌥⌦ delete a word per press
+        else { return false }
+
+        // The web composer: repeat in JavaScript (its WKContentView is a UITextInput
+        // too, but native edits there can deadlock, and WebKit owns the selection).
+        if let web = Self.enclosingWebView(field) {
+            guard !webDisabledForSession else { return false }
+            begin(keyCode, modifiers: modifiers, in: field)
+            webView = web
+            if scheduleTimer { scheduleRepeats() }
+            return true
+        }
+
+        guard !disabledForSession,
               let text = field as? UITextInput,
               // Only native fields. The web composer's WKContentView is a UITextInput
               // too, but WebKit handles its own keys (and wasn't tested with this).
               field is UITextView || (field is UITextField && !vertical),   // ↑/↓ in one line just jump to an end
               text.markedTextRange == nil,                          // IME composition: leave it alone
               let range = text.selectedTextRange else { return false }
+        begin(keyCode, modifiers: modifiers, in: field)
+        before = (range.start, range.end)
+        let forward = keyCode == .keyboardRightArrow || keyCode == .keyboardDownArrow
+        goalX = vertical ? text.caretRect(for: forward ? range.end : range.start).midX : nil
+        if scheduleTimer { scheduleRepeats() }
+        return true
+    }
+
+    private func begin(_ keyCode: UIKeyboardHIDUsage, modifiers: UIKeyModifierFlags, in field: UIResponder) {
         heldKey = keyCode
-        extend = modifiers.contains(.shift)
+        extend = modifiers.contains(.shift) && !Self.isDelete(keyCode)
         byWord = modifiers.contains(.alternate)
         input = field
-        before = (range.start, range.end)
+        webView = nil
+        before = nil
         anchor = nil
         head = nil
         lastSet = nil
+        lastLength = nil
         lastHeartbeat = Date()
-        let forward = keyCode == .keyboardRightArrow || keyCode == .keyboardDownArrow
-        goalX = vertical ? text.caretRect(for: forward ? range.end : range.start).midX : nil
-        guard scheduleTimer else { return true }
+    }
+
+    static func isDelete(_ k: UIKeyboardHIDUsage) -> Bool { k == .keyboardDeleteOrBackspace || k == .keyboardDeleteForward }
+
+    /// The WKWebView a first responder belongs to (WebKit's WKContentView sits inside it).
+    static func enclosingWebView(_ r: UIResponder) -> WKWebView? {
+        var v = r as? UIView
+        while let view = v { if let w = view as? WKWebView { return w }; v = view.superview }
+        return nil
+    }
+
+    /// The composer's page reported a keydown with `repeat` set: WebKit repeats held
+    /// keys itself now, so stop ours there for good.
+    func webRepeatsNatively() {
+        guard !webDisabledForSession else { return }
+        log.notice("the web composer repeats keys natively; disabling there for this session")
+        webDisabledForSession = true
+        if webView != nil { stop() }
+    }
+
+    private func scheduleRepeats() {
         let (delay, interval) = Self.repeatTiming()
         timer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { _ in
             MainActor.assumeIsolated {
@@ -151,12 +205,11 @@ final class ArrowKeyRepeater {
                 }
             }
         }
-        return true
     }
 
     #if DEBUG
-    /// Tests only: clear the session switch-off between cases.
-    func resetForTests() { stop(); disabledForSession = false }
+    /// Tests only: clear the session switch-offs between cases.
+    func resetForTests() { stop(); disabledForSession = false; webDisabledForSession = false }
     #endif
 
     func stop() {
@@ -164,6 +217,8 @@ final class ArrowKeyRepeater {
         timer = nil
         heldKey = nil
         input = nil
+        webView = nil
+        lastLength = nil
         before = nil
         anchor = nil
         head = nil
@@ -171,8 +226,10 @@ final class ArrowKeyRepeater {
         lastSet = nil
     }
 
-    /// One repeat: move the caret (or the moving end of a ⇧ selection) one step.
+    /// One repeat: move the caret (or the moving end of a ⇧ selection) one step, or
+    /// delete one character.
     func step() {
+        if let webView { return webStep(webView) }
         guard let responder = input, responder.isFirstResponder,
               let text = responder as? UITextInput, let key = heldKey,
               text.markedTextRange == nil,
@@ -181,10 +238,17 @@ final class ArrowKeyRepeater {
 
         // Something else moved the cursor since our last step: the system repeats
         // natively now. Stop for good rather than move twice per repeat.
-        if let lastSet, !(Self.same(range.start, lastSet.start, in: text) && Self.same(range.end, lastSet.end, in: text)) {
-            log.notice("cursor moved by something else during a repeat; disabling for this session")
+        let length = text.offset(from: text.beginningOfDocument, to: text.endOfDocument)
+        if let lastSet, !(Self.same(range.start, lastSet.start, in: text) && Self.same(range.end, lastSet.end, in: text))
+            || lastLength.map({ $0 != length }) == true {
+            log.notice("cursor or text changed by something else during a repeat; disabling for this session")
             disabledForSession = true
             stop()
+            return
+        }
+
+        if Self.isDelete(key) {
+            deleteStep(key, range: range, in: text)
             return
         }
 
@@ -215,6 +279,43 @@ final class ArrowKeyRepeater {
         guard let newRange else { return }
         text.selectedTextRange = newRange
         lastSet = (newRange.start, newRange.end)
+        lastLength = text.offset(from: text.beginningOfDocument, to: text.endOfDocument)
+    }
+
+    /// ⌫ deletes the selection or the character before the caret; ⌦ the selection or
+    /// the character after it.
+    private func deleteStep(_ key: UIKeyboardHIDUsage, range: UITextRange, in text: UITextInput) {
+        if key == .keyboardDeleteOrBackspace {
+            text.deleteBackward()
+        } else {
+            let target = range.isEmpty
+                ? text.position(from: range.end, offset: 1).flatMap { text.textRange(from: range.start, to: $0) }
+                : range
+            if let target, !target.isEmpty { text.replace(target, withText: "") }
+        }
+        if let r = text.selectedTextRange { lastSet = (r.start, r.end) }
+        lastLength = text.offset(from: text.beginningOfDocument, to: text.endOfDocument)
+    }
+
+    /// One repeat in the web composer, done by the page (editor.html dcampRepeatKey).
+    private func webStep(_ webView: WKWebView) {
+        guard let key = heldKey, input?.isFirstResponder == true,
+              Date().timeIntervalSince(lastHeartbeat) < Self.heartbeatTimeout,
+              let name = Self.webKeyName(key) else { stop(); return }
+        webView.evaluateJavaScript("window.dcampRepeatKey && dcampRepeatKey('\(name)', \(extend), \(byWord))",
+                                   completionHandler: nil)
+    }
+
+    static func webKeyName(_ key: UIKeyboardHIDUsage) -> String? {
+        switch key {
+        case .keyboardLeftArrow: "left"
+        case .keyboardRightArrow: "right"
+        case .keyboardUpArrow: "up"
+        case .keyboardDownArrow: "down"
+        case .keyboardDeleteOrBackspace: "backspace"
+        case .keyboardDeleteForward: "delete"
+        default: nil
+        }
     }
 
     /// Where one more press of `key` would put the moving end.

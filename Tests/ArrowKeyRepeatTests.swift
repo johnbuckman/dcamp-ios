@@ -1,6 +1,7 @@
 #if targetEnvironment(macCatalyst)
 import UIKit
 import XCTest
+import WebKit
 @testable import dcamp
 
 /// The held-arrow repeat on the Mac (ArrowKeyRepeat.swift). A held key can't be
@@ -198,6 +199,110 @@ final class ArrowKeyRepeatTests: XCTestCase {
         XCTAssertNil(repeater.heldKey)
         XCTAssertEqual(selection(f).0, 5)     // no double move
         XCTAssertFalse(press(f, .keyboardLeftArrow))
+    }
+
+    // MARK: Delete (⌫ / ⌦)
+
+    func testBackspaceDeletesOneCharacterPerRepeat() {
+        let f = field("abcdefghij")
+        select(f, 5, 5)
+        XCTAssertTrue(press(f, .keyboardDeleteOrBackspace))
+        f.deleteBackward()                    // the system's own first delete
+        repeater.step(); repeater.step()
+        XCTAssertEqual(f.text, "abfghij")
+        XCTAssertEqual(selection(f).0, 2)
+    }
+
+    func testForwardDeleteDeletesAfterTheCaret() {
+        let v = textView("abcdef")
+        select(v, 2, 2)
+        XCTAssertTrue(press(v, .keyboardDeleteForward))
+        v.text = "abdef"; select(v, 2, 2)     // the system's own first delete
+        repeater.step()
+        XCTAssertEqual(v.text, "abef")
+        XCTAssertEqual(selection(v).0, 2)
+        select(v, 4, 4)                       // at the end: nothing more to delete
+        repeater.resetForTests()
+        XCTAssertTrue(press(v, .keyboardDeleteForward))
+        repeater.step()
+        XCTAssertEqual(v.text, "abef")
+    }
+
+    func testWordAndLineDeletesDoNotRepeat() {
+        let f = field("one two")
+        XCTAssertFalse(press(f, .keyboardDeleteOrBackspace, .alternate))
+        XCTAssertFalse(press(f, .keyboardDeleteOrBackspace, .command))
+        XCTAssertFalse(press(f, .keyboardDeleteForward, .alternate))
+    }
+
+    func testDeleteTurnsItselfOffWhenSomethingElseDeletes() {
+        let f = field("abcdefghij")
+        select(f, 8, 8)
+        XCTAssertTrue(press(f, .keyboardDeleteOrBackspace))
+        f.deleteBackward()
+        repeater.step()                       // ours: "abcdefij"... caret 6
+        XCTAssertEqual(f.text, "abcdefij")
+        f.deleteBackward()                    // the system repeating too
+        repeater.step()
+        XCTAssertEqual(f.text, "abcdeij")     // we didn't delete a second one
+        XCTAssertTrue(repeater.disabledForSession)
+    }
+
+    // MARK: The web composer (Trix in a WKWebView)
+
+    /// The bundled editor page, loaded and ready, with `text` in it.
+    private func composer(_ text: String) async throws -> WKWebView {
+        let web = WKWebView(frame: CGRect(x: 10, y: 10, width: 380, height: 300))
+        window.rootViewController!.view.addSubview(web)
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "editor", withExtension: "html", subdirectory: "editor")
+                                ?? Bundle.main.url(forResource: "editor", withExtension: "html"))
+        web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        for _ in 0..<100 {
+            if (try? await web.evaluateJavaScript("!!(document.querySelector('trix-editor') && document.querySelector('trix-editor').editor && window.dcampRepeatKey)")) as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        _ = try await web.evaluateJavaScript("var e = document.querySelector('trix-editor'); e.focus(); e.editor.loadHTML('\(text)'); true")
+        return web
+    }
+    private func js(_ web: WKWebView, _ script: String) async throws -> Any? { try await web.evaluateJavaScript(script) }
+    private func trixText(_ web: WKWebView) async throws -> String {
+        let s = try await js(web, "document.querySelector('trix-editor').editor.getDocument().toString()") as? String ?? ""
+        return s.hasSuffix("\n") ? String(s.dropLast()) : s
+    }
+    private func trixCaret(_ web: WKWebView) async throws -> Int {
+        (try await js(web, "document.querySelector('trix-editor').editor.getSelectedRange()[0]") as? NSNumber)?.intValue ?? -1
+    }
+    private func setCaret(_ web: WKWebView, _ i: Int) async throws {
+        _ = try await js(web, "document.querySelector('trix-editor').editor.setSelectedRange([\(i), \(i)]); true")
+    }
+
+    func testComposerRepeatsDeleteAndArrowsInThePage() async throws {
+        let web = try await composer("abcdefghij")
+        try await setCaret(web, 6)
+        _ = try await js(web, "dcampRepeatKey('backspace', false, false)")
+        _ = try await js(web, "dcampRepeatKey('backspace', false, false)")
+        var text = try await trixText(web)
+        XCTAssertEqual(text, "abcdghij")
+        _ = try await js(web, "dcampRepeatKey('delete', false, false)")
+        text = try await trixText(web)
+        XCTAssertEqual(text, "abcdhij")
+        _ = try await js(web, "dcampRepeatKey('left', false, false)")
+        try await Task.sleep(for: .milliseconds(200))       // Trix follows selectionchange
+        let caret = try await trixCaret(web)
+        XCTAssertEqual(caret, 3)
+    }
+
+    func testAComposerResponderRepeatsThroughThePage() async throws {
+        let web = try await composer("abcdefghij")
+        try await setCaret(web, 5)
+        // The key goes to WebKit's content view, inside the WKWebView.
+        let content = try XCTUnwrap(web.scrollView.subviews.first { String(describing: type(of: $0)).contains("Content") })
+        XCTAssertTrue(ArrowKeyRepeater.enclosingWebView(content) === web)
+        XCTAssertTrue(press(content, .keyboardDeleteOrBackspace))
+        XCTAssertFalse(press(content, .keyboardDeleteOrBackspace, .alternate))
+        // WebKit repeating keys itself switches ours off there.
+        repeater.webRepeatsNatively()
+        XCTAssertFalse(press(content, .keyboardDeleteOrBackspace))
     }
 
     func testRepeatTimingIsPositive() {
