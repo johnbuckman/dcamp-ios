@@ -159,8 +159,9 @@
     return true;
   };
   editorEl.addEventListener("keydown", function (e) {
-    // WebKit repeating a held key itself: Swift's workaround must stand down.
-    if (e.repeat && /^(Arrow(Left|Right|Up|Down)|Backspace|Delete)$/.test(e.key)) post({ type: "keyrepeat" });
+    // A held arrow or Delete is repeated by Swift (dcampRepeatKey above). If WebKit
+    // reports a repeat of its own, don't let it act too: one repeat per tick.
+    if (e.repeat && /^(Arrow(Left|Right|Up|Down)|Backspace|Delete)$/.test(e.key)) { e.preventDefault(); return; }
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); post({ type: "submit" }); }
     // Also intercept here directly (belt & suspenders — some platforms deliver
     // the keydown to JS before the native manager; Catalyst does not).

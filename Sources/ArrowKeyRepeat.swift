@@ -23,8 +23,10 @@ import os
 // app resigning active, the field losing focus, the system's held-key reports
 // stopping (a lost key-up), or something else moving the cursor between our steps.
 // That last one also switches the workaround off for the session: it is what an
-// Apple fix would look like (CLAUDE.md gotcha 17). In the composer the sign is a
-// keydown with `repeat` set reaching the page (webRepeatsNatively).
+// Apple fix would look like (CLAUDE.md gotcha 17). In the composer there's no such
+// sign to watch (WebKit sometimes hands the page a repeating keydown without acting
+// on it), so the page ignores WebKit's own repeat keydowns instead and ours stay the
+// only repeats there.
 
 private let log = Logger(subsystem: "com.decentespresso.dcamp", category: "ArrowKeyRepeat")
 
@@ -71,9 +73,8 @@ final class ArrowKeyRepeater {
 
     /// Set when something other than us moved the cursor during a repeat (Apple
     /// fixed the bug, or a different idiom repeats natively): no more repeats.
-    private(set) var disabledForSession = false
-    /// The same for the web composer: WebKit delivered a repeating keydown itself.
-    private(set) var webDisabledForSession = false
+    private(set) var disabledForSession = false        // arrows in native fields
+    private(set) var deleteDisabledForSession = false  // ⌫/⌦ in native fields
 
     /// Where the held key is being repeated.
     private weak var webView: WKWebView?   // set: the composer, in JavaScript; nil: a native field
@@ -110,9 +111,10 @@ final class ArrowKeyRepeater {
             switch press.phase {
             case .began:
                 stop()   // any new key-down (modifiers included) ends a repeat
-                if let field = UIResponder.dcFirstResponder {
-                    startRepeat(in: field, keyCode: key.keyCode, modifiers: key.modifierFlags)
-                }
+                // The press names the view handling it (in the composer, WebKit's
+                // content view; a nil-targeted action only reaches the WKWebView).
+                let field = press.responder ?? UIResponder.dcFirstResponder
+                if let field { startRepeat(in: field, keyCode: key.keyCode, modifiers: key.modifierFlags) }
             case .stationary:
                 if key.keyCode == heldKey { lastHeartbeat = Date() }
             case .ended, .cancelled:
@@ -138,14 +140,13 @@ final class ArrowKeyRepeater {
         // The web composer: repeat in JavaScript (its WKContentView is a UITextInput
         // too, but native edits there can deadlock, and WebKit owns the selection).
         if let web = Self.enclosingWebView(field) {
-            guard !webDisabledForSession else { return false }
             begin(keyCode, modifiers: modifiers, in: field)
             webView = web
             if scheduleTimer { scheduleRepeats() }
             return true
         }
 
-        guard !disabledForSession,
+        guard !(delete ? deleteDisabledForSession : disabledForSession),
               let text = field as? UITextInput,
               // Only native fields. The web composer's WKContentView is a UITextInput
               // too, but WebKit handles its own keys (and wasn't tested with this).
@@ -183,15 +184,6 @@ final class ArrowKeyRepeater {
         return nil
     }
 
-    /// The composer's page reported a keydown with `repeat` set: WebKit repeats held
-    /// keys itself now, so stop ours there for good.
-    func webRepeatsNatively() {
-        guard !webDisabledForSession else { return }
-        log.notice("the web composer repeats keys natively; disabling there for this session")
-        webDisabledForSession = true
-        if webView != nil { stop() }
-    }
-
     private func scheduleRepeats() {
         let (delay, interval) = Self.repeatTiming()
         timer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { _ in
@@ -209,7 +201,7 @@ final class ArrowKeyRepeater {
 
     #if DEBUG
     /// Tests only: clear the session switch-offs between cases.
-    func resetForTests() { stop(); disabledForSession = false; webDisabledForSession = false }
+    func resetForTests() { stop(); disabledForSession = false; deleteDisabledForSession = false }
     #endif
 
     func stop() {
@@ -241,8 +233,9 @@ final class ArrowKeyRepeater {
         let length = text.offset(from: text.beginningOfDocument, to: text.endOfDocument)
         if let lastSet, !(Self.same(range.start, lastSet.start, in: text) && Self.same(range.end, lastSet.end, in: text))
             || lastLength.map({ $0 != length }) == true {
-            log.notice("cursor or text changed by something else during a repeat; disabling for this session")
-            disabledForSession = true
+            let isDel = Self.isDelete(key)
+            log.notice("\(isDel ? "text" : "cursor", privacy: .public) changed by something else during a repeat; disabling \(isDel ? "Delete" : "arrow", privacy: .public) repeats for this session")
+            if isDel { deleteDisabledForSession = true } else { disabledForSession = true }
             stop()
             return
         }

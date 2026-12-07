@@ -245,7 +245,11 @@ final class ArrowKeyRepeatTests: XCTestCase {
         f.deleteBackward()                    // the system repeating too
         repeater.step()
         XCTAssertEqual(f.text, "abcdeij")     // we didn't delete a second one
-        XCTAssertTrue(repeater.disabledForSession)
+        XCTAssertTrue(repeater.deleteDisabledForSession)
+        // Arrows keep repeating: only Delete is switched off.
+        XCTAssertFalse(repeater.disabledForSession)
+        XCTAssertFalse(press(f, .keyboardDeleteOrBackspace))
+        XCTAssertTrue(press(f, .keyboardLeftArrow))
     }
 
     // MARK: The web composer (Trix in a WKWebView)
@@ -290,6 +294,11 @@ final class ArrowKeyRepeatTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(200))       // Trix follows selectionchange
         let caret = try await trixCaret(web)
         XCTAssertEqual(caret, 3)
+        // A repeat keydown from WebKit itself is cancelled: ours are the only repeats.
+        let ignored = try await js(web, "var ev = new KeyboardEvent('keydown', {key: 'Backspace', repeat: true, bubbles: true, cancelable: true}); document.querySelector('trix-editor').dispatchEvent(ev); ev.defaultPrevented") as? Bool
+        XCTAssertEqual(ignored, true)
+        let first = try await js(web, "var ev = new KeyboardEvent('keydown', {key: 'Backspace', bubbles: true, cancelable: true}); document.querySelector('trix-editor').dispatchEvent(ev); ev.defaultPrevented") as? Bool
+        XCTAssertEqual(first, false)          // the first press is WebKit's as usual
     }
 
     func testAComposerResponderRepeatsThroughThePage() async throws {
@@ -300,9 +309,9 @@ final class ArrowKeyRepeatTests: XCTestCase {
         XCTAssertTrue(ArrowKeyRepeater.enclosingWebView(content) === web)
         XCTAssertTrue(press(content, .keyboardDeleteOrBackspace))
         XCTAssertFalse(press(content, .keyboardDeleteOrBackspace, .alternate))
-        // WebKit repeating keys itself switches ours off there.
-        repeater.webRepeatsNatively()
-        XCTAssertFalse(press(content, .keyboardDeleteOrBackspace))
+        // Native fields switching Delete off doesn't touch the composer.
+        let f = field("abc"); select(f, 3, 3)
+        XCTAssertTrue(press(f, .keyboardDeleteOrBackspace))
     }
 
     func testRepeatTimingIsPositive() {
