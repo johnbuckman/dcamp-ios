@@ -237,19 +237,28 @@ struct YouTubeCard: View {
         Button {
             openURL(URL(string: "https://www.youtube.com/watch?v=\(id)")!)
         } label: {
-            ZStack {
-                AsyncImage(url: URL(string: "https://img.youtube.com/vi/\(id)/hqdefault.jpg")) { phase in
-                    if case .success(let img) = phase { img.resizable().scaledToFill() }
-                    else { Rectangle().fill(.black) }
+            // A real 16:9 (or 9:16) card, at most 480pt wide like the web player.  It
+            // used to be a fixed 200pt high and as wide as possible, so on a wide Mac
+            // window (DMs especially) it became a huge, heavily cropped strip.  The
+            // black box sets the size; the thumbnail only fills it (an overlay can't
+            // grow the layout the way a scaledToFill child of a ZStack did).
+            Color.black
+                .aspectRatio(portrait ? 9.0 / 16.0 : 16.0 / 9.0, contentMode: .fit)
+                .frame(maxWidth: portrait ? 225 : 480)
+                .overlay {
+                    AsyncImage(url: URL(string: "https://img.youtube.com/vi/\(id)/hqdefault.jpg")) { phase in
+                        if case .success(let img) = phase { img.resizable().scaledToFill() }
+                        else { Color.black }
+                    }
                 }
-                Image(systemName: "play.circle.fill")
-                    .font(.system(size: 52))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .shadow(radius: 6)
-            }
-            .frame(width: portrait ? 225 : nil, height: portrait ? 400 : 200)
-            .frame(maxWidth: portrait ? nil : .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay {
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: 52))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .shadow(radius: 6)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .contentShape(RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
     }
