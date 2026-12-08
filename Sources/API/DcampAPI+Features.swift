@@ -234,9 +234,24 @@ extension DcampAPI {
         _ = try? await chatLines()
     }
 
-    /// Opens every DM conversation that has unread messages (a 1-row read), which is
-    /// what moves its read marker and clears its Recent-activity items server-side.
+    /// Server `mark_read` (scope all | forums | chat | dm): one call that clears those
+    /// unread counts. False on a server that predates it (callers then fall back).
+    func markRead(scope: String) async -> Bool {
+        (try? await rawData("mark_read", ["scope": scope])) != nil
+    }
+
+    /// Everything: every forum, the Chat Room, every DM and the bell.
+    func markEverythingRead(forumIDs: [Int]) async {
+        if await markRead(scope: "all") { return }
+        for id in forumIDs { await markForumRead(projectID: id) }
+        await markChatRead()
+        await markAllDMsRead()
+    }
+
+    /// Clears every DM conversation's unread count. Older servers lack `mark_read`, so
+    /// then open each unread conversation (a 1-row read), which moves its read marker.
     func markAllDMsRead() async {
+        if await markRead(scope: "dm") { return }
         var offset = 0
         for _ in 0..<10 {                       // at most 300 conversations
             guard let page = try? await dmConversations(offset: offset, limit: 30) else { return }

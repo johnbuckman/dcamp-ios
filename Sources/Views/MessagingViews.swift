@@ -233,6 +233,7 @@ struct DMListView: View {
     @State private var offset = 0
     @State private var hasMore = true
     @State private var searchTask: Task<Void, Never>?
+    @State private var confirmMarkAll = false
     private let api = DcampAPI.shared
     private let pageSize = 30
 
@@ -285,8 +286,21 @@ struct DMListView: View {
                 HStack {
                     Text(T("Direct Messages")).dcFont(size: 22, weight: .heavy).foregroundStyle(Color.dcInk)
                     Spacer()
+                    if convos.contains(where: { $0.unreadCount > 0 }) {
+                        Button { confirmMarkAll = true } label: {
+                            Label(T("Mark all read"), systemImage: "checkmark.circle").dcFont(size: 14, weight: .semibold)
+                        }
+                        .buttonStyle(.plain).foregroundStyle(Color.dcAccent).padding(.trailing, 10)
+                    }
                     Button { composing = true } label: { Image(systemName: "square.and.pencil") }
                         .buttonStyle(.plain).foregroundStyle(Color.dcAccent)
+                }
+                .confirmationDialog(T("Mark all your direct messages as read?"), isPresented: $confirmMarkAll, titleVisibility: .visible) {
+                    Button(T("Mark all read")) {
+                        for i in convos.indices { convos[i].unread = 0 }
+                        Task { await api.markAllDMsRead() }
+                    }
+                    Button(T("Cancel"), role: .cancel) {}
                 }
                 filterField
                 if displayConvos.isEmpty && !loading {
@@ -360,6 +374,9 @@ struct DMListView: View {
     }
 
     private func open(_ id: Int) {
+        // Opening a conversation reads it (the server sets last_read_at when the
+        // thread loads), so clear its badge here too instead of waiting for a reload.
+        if let i = convos.firstIndex(where: { $0.id == id }) { convos[i].unread = 0 }
         if twoPane { selected = id } else { path.append(.dm(id)) }
     }
 

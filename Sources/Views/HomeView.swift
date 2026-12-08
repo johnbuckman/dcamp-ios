@@ -78,6 +78,7 @@ struct ForumsHomeView: View {
     @State private var dragging: String?
     @State private var showHidden = false
     @State private var confirmReset = false
+    @State private var confirmMarkAll = false
 
     // Matches the web forums grid: repeat(auto-fill, minmax(240px, 1fr)).
     private let cols = [GridItem(.adaptive(minimum: 240), spacing: 14)]
@@ -107,6 +108,13 @@ struct ForumsHomeView: View {
                     if editing {
                         Button(T("Done")) { withAnimation { editing = false; dragging = nil } }
                             .buttonStyle(DCPrimaryButtonStyle())
+                    } else {
+                        // Clears the unread counts on every forum, the Chat Room, DMs and the bell.
+                        Button { confirmMarkAll = true } label: {
+                            Label(T("Mark all read"), systemImage: "checkmark.circle")
+                                .dcFont(size: 14, weight: .semibold)
+                        }
+                        .buttonStyle(.plain).foregroundStyle(Color.dcAccent)
                     }
                 }
 
@@ -147,6 +155,18 @@ struct ForumsHomeView: View {
         .scrollContentBackground(.hidden)
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.impact, trigger: editing) { _, now in now }
+        .confirmationDialog(T("Mark everything as read?"), isPresented: $confirmMarkAll, titleVisibility: .visible) {
+            Button(T("Mark all read")) {
+                Task {
+                    await api.markEverythingRead(forumIDs: session.boards.map(\.id))
+                    dmUnread = await api.dmUnread()
+                    await session.refresh()
+                }
+            }
+            Button(T("Cancel"), role: .cancel) {}
+        } message: {
+            Text(T("This clears the unread counts on every forum, the chat room, your direct messages and the bell."))
+        }
         .confirmationDialog(T("Reset home layout"), isPresented: $confirmReset, titleVisibility: .visible) {
             Button(T("Reset home layout"), role: .destructive) { withAnimation { layout.reset(); editing = false } }
             Button(T("Cancel"), role: .cancel) {}
