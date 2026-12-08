@@ -230,10 +230,13 @@ actor DcampAPI {
         return id
     }
 
+    /// The DM card's pip: DMs since you last opened the inbox ("new"), the same number
+    /// the web and Android show. Falls back to the whole unread backlog on a server
+    /// that predates "new".
     func dmUnread() async -> Int {
-        struct R: Codable { var unread: Int? }
+        struct R: Codable { var unread: Int?; var new: Int? }
         let r: R? = try? await call("dm_unread")
-        return r?.unread ?? 0
+        return r?.new ?? r?.unread ?? 0
     }
 
     func pingRecipients(query: String) async throws -> [Recipient] {
