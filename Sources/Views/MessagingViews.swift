@@ -121,6 +121,7 @@ final class ChatStore {
 }
 
 struct ChatView: View {
+    @State private var actionError: String?
     /// A chat line to open at (from `#/chat?m=<id>` links), else the latest lines.
     var focusLine: Int? = nil
     @Environment(SessionStore.self) private var session
@@ -132,6 +133,13 @@ struct ChatView: View {
     // each render would have a nil webView, so Send would read empty and no-op.
     @State private var composerModel = ComposerModel()
     private let api = DcampAPI.shared
+
+    private func deleteLine(_ id: Int) {
+        Task {
+            do { try await api.chatDelete(id: id); await store.reload() }
+            catch { actionError = DMListView.message(error) }
+        }
+    }
 
     private func copyChatLink(_ id: Int) {
         UIPasteboard.general.string = "https://decentespresso.com/support/dcamp/#/chat?m=\(id)"
@@ -151,7 +159,7 @@ struct ChatView: View {
                                     if session.isAdmin {
                                         Menu {
                                             Button { editingLine = line } label: { Label(T("Edit"), systemImage: "pencil") }
-                                            Button(role: .destructive) { Task { await api.chatDelete(id: line.id); await store.reload() } } label: { Label(T("Delete"), systemImage: "trash") }
+                                            Button(role: .destructive) { deleteLine(line.id) } label: { Label(T("Delete"), systemImage: "trash") }
                                         } label: { Image(systemName: "ellipsis").foregroundStyle(Color.dcMuted).padding(4) }
                                     }
                                 }
@@ -215,12 +223,14 @@ struct ChatView: View {
         }
         .task { await store.start(focus: focusLine) }
         .onDisappear { store.stop() }
+        .errorAlert(T("Couldn’t delete"), message: $actionError)
     }
 }
 
 // Direct messages -----------------------------------------------------------
 
 struct DMListView: View {
+    @State private var actionError: String?
     @Binding var path: [Dest]
     @Environment(\.horizontalSizeClass) private var hSize
     @Environment(SessionStore.self) private var session
@@ -280,6 +290,7 @@ struct DMListView: View {
         // it, like the web: reading a conversation clears its unread pip, and a sent
         // message moves it to the top. Before, the list only loaded when empty.
         .task { if convos.isEmpty { await reload() } else { await refresh() } }
+        .errorAlert(T("Couldn’t archive"), message: $actionError)
         .task(id: selected) {
             guard selected != nil else { return }
             // Let the opened thread record the read; a newer selection cancels this one.
@@ -321,7 +332,10 @@ struct DMListView: View {
                             .buttonStyle(.plain)
                             .contextMenu {
                                 Button(role: .destructive) {
-                                    Task { await api.dmArchive(convoID: c.id); await reload() }
+                                    Task {
+                                        do { try await api.dmArchive(convoID: c.id); await reload() }
+                                        catch { actionError = Self.message(error) }
+                                    }
                                 } label: { Label(T("Archive"), systemImage: "archivebox") }
                             }
                             // Fill the list in as the last row scrolls into view.
@@ -368,6 +382,11 @@ struct DMListView: View {
                 await reload()
             }
         }
+    }
+
+    /// The server's message for a failed action, else the system's.
+    static func message(_ error: Error) -> String {
+        (error as? DcampAPI.APIError)?.message ?? error.localizedDescription
     }
 
     private func open(_ id: Int) {
@@ -468,6 +487,7 @@ final class DMThreadStore {
 }
 
 struct DMThreadView: View {
+    @State private var actionError: String?
     let convoID: Int
     @Environment(SessionStore.self) private var session
     @State private var store = DMThreadStore()
@@ -531,7 +551,12 @@ struct DMThreadView: View {
                     if store.thread.members.count > 1 {
                         Menu(T("Remove")) {
                             ForEach(store.thread.members) { p in
-                                Button(p.name) { Task { await api.dmRemove(convoID: convoID, personID: p.id); await store.reload() } }
+                                Button(p.name) {
+                                    Task {
+                                        do { try await api.dmRemove(convoID: convoID, personID: p.id); await store.reload() }
+                                        catch { actionError = DMListView.message(error) }
+                                    }
+                                }
                             }
                         }
                     }
@@ -540,13 +565,17 @@ struct DMThreadView: View {
         }
         .rootSheet(isPresented: $showInvite) {
             PeopleSearchSheet(title: T("Invite")) { r in
-                await api.dmInvite(convoID: convoID, participantIDs: [r.id], days: 30)
-                await store.reload()
-                return nil
+                do {
+                    let id = try await api.personID(for: r)   // an owner not yet in dcamp gets an id first
+                    try await api.dmInvite(convoID: convoID, participantIDs: [id], days: 30)
+                    await store.reload()
+                    return nil
+                } catch { return DMListView.message(error) }
             }
         }
         .task(id: convoID) { await store.start(convoID: convoID) }
         .onDisappear { store.stop() }
+        .errorAlert(T("Something went wrong"), message: $actionError)
     }
 }
 
@@ -715,7 +744,18 @@ struct NewDMView: View {
 
     private func isSelected(_ r: Recipient) -> Bool { selected.contains { $0.id == r.id } }
     private func toggle(_ r: Recipient) {
-        if isSelected(r) { selected.removeAll { $0.id == r.id } } else { selected.append(r) }
+        if isSelected(r) { selected.removeAll { $0.id == r.id }; return }
+        if r.personId != nil { selected.append(r); return }
+        // A Decent owner not yet in dcamp: get them a dcamp id first, like the web.
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let id = try await api.personID(for: r)
+                var picked = r; picked.personId = id
+                if !selected.contains(where: { $0.personId == id }) { selected.append(picked) }
+            } catch { self.error = DMListView.message(error) }
+        }
     }
     private func run(_ q: String) async {
         guard q.trimmingCharacters(in: .whitespaces).count >= 2 else { results = []; return }
@@ -724,7 +764,7 @@ struct NewDMView: View {
     private func start() {
         busy = true
         Task {
-            do { onCreated(try await api.dmCreate(participantIDs: selected.map(\.id))); dismiss() }
+            do { onCreated(try await api.dmCreate(participantIDs: selected.compactMap(\.personId))); dismiss() }
             catch { self.error = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription; busy = false }
         }
     }

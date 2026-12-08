@@ -93,8 +93,10 @@ struct Bootstrap: Codable {
     var dcampTheme: String?      // "light" | "dark" | "" (system) — synced with the web ui-pref
     var myEmail: String?
     var offtopicOn: Int?         // whether off-topic auto-split is enabled
-    var reopened: Int?           // account was reopened this session → toast
-    var status: String?          // account/status banner text
+    var reopened: FlexFlag?      // account was reopened this session → "Welcome back" notice
+    var status: String?          // server status banner text, shown above every page
+    var bcLinkExpired: FlexFlag? // linked Basecamp login no longer works → banner (a flag: never fail bootstrap)
+    var bcLinkError: String?     // why: "expired" | "no_access"
     var projects: [Board] = []
     var categories: [Category]?
 
@@ -312,11 +314,19 @@ struct SubjectCheck: Codable {
     var isGood: Bool { (verdict ?? "good") == "good" }
 }
 
-struct PreAnswer: Codable {
-    var ok: Bool?
+/// `pre_answer`: the web shows Derek's answer from `html` when it's there (dcamp.js
+/// preAnswerThenPost); the app read only `answer`/`has_answer`, so it never offered one.
+struct PreAnswer: Decodable {
     var answer: String?        // HTML answer from Derek, if any
-    var hasAnswer: Int?
-    var has: Bool { (hasAnswer ?? 0) != 0 || (answer?.isEmpty == false) }
+    var has: Bool { answer?.isEmpty == false }
+
+    private enum CodingKeys: String, CodingKey { case html, answer }
+    init(answer: String? = nil) { self.answer = answer }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let html = try? c.decodeIfPresent(String.self, forKey: .html)
+        answer = html?.isEmpty == false ? html : (try? c.decodeIfPresent(String.self, forKey: .answer)) ?? nil
+    }
 }
 
 struct OfftopicSuggest: Codable {
@@ -603,18 +613,35 @@ struct DMThread: Codable {
     var maxId: Int?
 }
 
-struct Recipient: Codable, Identifiable {
-    let id: Int
+/// A `ping_recipients` row. A Decent owner who isn't in dcamp yet comes with no
+/// person id (the web tests `r.id` for truthiness and resolves them with `dm_resolve`);
+/// a required id failed the whole list, so searching for such a name showed nothing.
+struct Recipient: Decodable, Identifiable {
+    var personId: Int?
     var name: String = ""
     var email: String?
     var avatarColor: String?
     var avatarImg: String?
     var initials: String?
+    var id: String { personId.map { "p\($0)" } ?? "e\(email ?? name)" }
     /// A display-only Person so recipient rows can show the same Avatar as everywhere else.
-    var person: Person { Person(id: id, name: name, avatarColor: avatarColor, avatarImg: avatarImg, initials: initials) }
+    var person: Person { Person(id: personId ?? 0, name: name, avatarColor: avatarColor, avatarImg: avatarImg, initials: initials) }
+
+    private enum CodingKeys: String, CodingKey { case id, name, email, avatarColor, avatarImg, initials }
+    init(personId: Int?, name: String, email: String? = nil) { self.personId = personId; self.name = name; self.email = email }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let n = (try? c.decodeIfPresent(Int.self, forKey: .id)) ?? (try? c.decodeIfPresent(String.self, forKey: .id)).flatMap { Int($0 ?? "") }
+        personId = (n ?? 0) > 0 ? n : nil
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        email = try? c.decodeIfPresent(String.self, forKey: .email)
+        avatarColor = try? c.decodeIfPresent(String.self, forKey: .avatarColor)
+        avatarImg = try? c.decodeIfPresent(String.self, forKey: .avatarImg)
+        initials = try? c.decodeIfPresent(String.self, forKey: .initials)
+    }
 }
 
-struct RecipientsResult: Codable {
+struct RecipientsResult: Decodable {
     var ok: Bool?
     var recipients: [Recipient] = []
 }

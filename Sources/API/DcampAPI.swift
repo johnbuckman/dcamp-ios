@@ -305,7 +305,7 @@ actor DcampAPI {
     static let slowActions: Set<String> = [
         "forum_summary", "home_summary", "thread_summary", "chat_summary",
         "activity_summary", "summary_email_sample",
-        "subject_check", "pre_answer", "offtopic_suggest", "offtopic_move",
+        "subject_check", "pre_answer", "dm_resolve", "offtopic_suggest", "offtopic_move",
         "derek_search_start", "derek_search_poll",
     ]
 

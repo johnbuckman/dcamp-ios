@@ -544,7 +544,12 @@ struct ThreadDetailView: View {
         }
     }
 
-    private func pin(_ m: MessageDetail) { Task { await api.messagePin(id: m.id, pinned: m.pinned != 1); await load() } }
+    private func pin(_ m: MessageDetail) {
+        Task {
+            do { try await api.messagePin(id: m.id, pinned: m.pinned != 1); await load() }
+            catch { fail(m.pinned == 1 ? T("Couldn’t unpin") : T("Couldn’t pin"), error) }
+        }
+    }
     /// After a comment posts, ask the server whether it reads as off-topic; if so
     /// offer to split it into its own thread (matches the web's always-on auto-triage).
     private func checkOfftopic(commentID: Int) async {
@@ -558,8 +563,18 @@ struct ThreadDetailView: View {
             else { await load() }
         }
     }
-    private func deleteMessage(_ m: MessageDetail) { Task { await api.messageStatus(id: m.id, status: "deleted"); dismiss() } }
-    private func deleteComment(_ c: Comment) { Task { await api.commentDelete(id: c.id); await load() } }
+    private func deleteMessage(_ m: MessageDetail) {
+        Task {
+            do { try await api.messageStatus(id: m.id, status: "deleted"); dismiss() }
+            catch { fail(T("Couldn’t delete"), error) }   // stay on the topic: it wasn't deleted
+        }
+    }
+    private func deleteComment(_ c: Comment) {
+        Task {
+            do { try await api.commentDelete(id: c.id); await load() }
+            catch { fail(T("Couldn’t delete"), error) }
+        }
+    }
 
     private func route(_ token: String) {
         let path = token.hasPrefix("/") ? String(token.dropFirst()) : token

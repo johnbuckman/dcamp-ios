@@ -30,6 +30,8 @@ struct MainView: View {
     @State private var rootPresenter = RootPresenter()   // sheets of pushed screens on the Mac (gotcha 15)
 
     var body: some View {
+        VStack(spacing: 0) {
+        AccountBanners()
         HStack(spacing: 0) {
             if hSize == .regular && summaryPin.visible {
                 Group {
@@ -39,6 +41,7 @@ struct MainView: View {
                 Divider()
             }
             stack
+        }
         }
         .tint(Color.dcAccent)
         .overlay(alignment: .top) {

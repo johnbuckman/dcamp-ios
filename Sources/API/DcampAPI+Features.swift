@@ -178,29 +178,42 @@ extension DcampAPI {
         guard let f = r.following else { throw APIError(message: "Couldn’t read the reply from the server.", code: "decode") }
         return f.on
     }
-    func messageStatus(id: Int, status: String) async {   // status=deleted to soft-delete
-        _ = try? await rawData("message_status", ["id": String(id), "status": status])
+    func messageStatus(id: Int, status: String) async throws {   // status=deleted to soft-delete
+        _ = try await rawData("message_status", ["id": String(id), "status": status])
     }
-    func messagePin(id: Int, pinned: Bool) async {
-        _ = try? await rawData("message_pin", ["id": String(id), "pinned": pinned ? "1" : "0"])
+    func messagePin(id: Int, pinned: Bool) async throws {
+        _ = try await rawData("message_pin", ["id": String(id), "pinned": pinned ? "1" : "0"])
     }
     func commentUpdate(id: Int, bodyHTML: String) async throws {
         _ = try await rawData("comment_update", ["id": String(id), "body": bodyHTML])
     }
-    func commentDelete(id: Int) async { _ = try? await rawData("comment_delete", ["id": String(id)]) }
+    func commentDelete(id: Int) async throws { _ = try await rawData("comment_delete", ["id": String(id)]) }
     func chatUpdate(id: Int, bodyHTML: String) async throws {
         _ = try await rawData("chat_update", ["id": String(id), "body": bodyHTML])
     }
-    func chatDelete(id: Int) async { _ = try? await rawData("chat_delete", ["id": String(id)]) }
+    func chatDelete(id: Int) async throws { _ = try await rawData("chat_delete", ["id": String(id)]) }
 
     // MARK: - DM participants
 
-    func dmArchive(convoID: Int) async { _ = try? await rawData("dm_archive", ["convo": String(convoID)]) }
-    func dmRemove(convoID: Int, personID: Int) async {
-        _ = try? await rawData("dm_remove", ["convo": String(convoID), "person": String(personID)])
+    func dmArchive(convoID: Int) async throws { _ = try await rawData("dm_archive", ["convo": String(convoID)]) }
+    func dmRemove(convoID: Int, personID: Int) async throws {
+        _ = try await rawData("dm_remove", ["convo": String(convoID), "person": String(personID)])
     }
-    func dmInvite(convoID: Int, participantIDs: [Int], days: Int) async {
-        _ = try? await rawData("dm_invite", ["convo": String(convoID),
+    /// A Decent owner who isn't in dcamp yet (a recipient with no id): find or create
+    /// their dcamp person, as the web does before adding them (dcamp.js `dm_resolve`).
+    func dmResolve(email: String, name: String) async throws -> Int {
+        struct R: Decodable { var id: Int? }
+        let r: R = try await call("dm_resolve", ["email": email, "name": name])
+        guard let id = r.id, id > 0 else { throw APIError(message: "Couldn’t add \(name.isEmpty ? email : name).", code: nil) }
+        return id
+    }
+    /// A recipient's person id, resolving an owner not yet in dcamp.
+    func personID(for r: Recipient) async throws -> Int {
+        if let id = r.personId { return id }
+        return try await dmResolve(email: r.email ?? "", name: r.name)
+    }
+    func dmInvite(convoID: Int, participantIDs: [Int], days: Int) async throws {
+        _ = try await rawData("dm_invite", ["convo": String(convoID),
                                              "participants": participantIDs.map(String.init).joined(separator: ","),
                                              "days": String(days)])
     }
