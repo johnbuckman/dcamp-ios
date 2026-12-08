@@ -783,7 +783,8 @@ struct DMThreadView: View {
                     Color.clear.onAppear { viewportHeight = g.size.height }
                         .onChange(of: g.size.height) { _, h in viewportHeight = h }
                 })
-                .modifier(DMScrollEdges(viewportHeight: viewportHeight, holdingPlace: holdingPlace,
+                .modifier(DMScrollEdges(viewportHeight: viewportHeight,
+                                        holdingPlace: holdingPlace || !didInitialScroll,
                                         atTop: $atTop, atBottom: $atBottom))
                 // Open directly at the most recent message (no visible scroll from
                 // the top); only animate to the bottom for NEW messages after that.
@@ -942,6 +943,9 @@ private struct DMScrollEdges: ViewModifier {
     var viewportHeight: CGFloat
     /// A page is landing above: on iOS 18+ keep the visible messages where they are as
     /// rows are inserted (even mid-drag, when a programmatic scroll would be ignored).
+    /// Also true until the first fill: the thread starts empty, and anchoring that
+    /// growth at the top opened the DM at its oldest loaded message (which then paged
+    /// in more history at once) instead of the newest.
     var holdingPlace: Bool
     @Binding var atTop: Bool
     @Binding var atBottom: Bool
