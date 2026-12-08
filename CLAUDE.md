@@ -211,18 +211,25 @@ for the Test host.
 ## 6. Test accounts & fixtures (local disposable DB only)
 
 > ⚠️ **No credentials in this repo** (it's public). The specific test login lives in Claude's
-> private memory (`dcamp_ios_app`) — or ask John. Local `users.pw` is plaintext, so any real
-> local account can be used; **never copy a real member's email/password into this repo,
-> a commit message, or an issue.**
+> private memory (`dcamp_ios_app`) — or ask John. Passwords are hashed now (`users.pw` is
+> gone), so make a throwaway login (below); **never copy a real member's email/password into
+> this repo, a commit message, or an issue.**
 
 - **The local DB is periodically refreshed from live**, which wipes anything made only for
   testing. The old synthetic `…@example.com` poster account, its fixtures and its test content
   are GONE (as of 2026-10-26; ids like thread 11692 now belong to real live threads).
-- **Read-only testing (screenshots, browsing)**: insert a throwaway login —
-  `insert into users(email,pw) values('zztest-…@example.com','<pw>')` (only email+pw are
-  NOT NULL; local `pw` is plaintext) — use it with `DCAMP_SMOKE_EMAIL/_PW`, then delete it
-  AND the `dcamp_people` row its first login created (`where email='zztest-…@example.com'`)
-  AND its `dcamp_api_tokens` rows (that table keys on `userid` = `users.userid`, not person id).
+- **Read-only testing (screenshots, browsing)**: make a throwaway login. The `users.pw`
+  column no longer exists (passwords are hashed into `pw_shadow`, as of 2026-12):
+  1. `insert into users(email) values('zztest-…@example.com')` (plain `mysql decent`).
+  2. Get the hash from the server's own `decent_pw_hash <pw>`, evaluated in a parked livedebug
+     session on the dev server (bearer = dev admin token, `~/.config/decent/dev_admin_api_token`):
+     GET `/admin/api/livedebug_test?mode=break` (in the background) parks one; GET
+     `/admin/api/livedebug` lists sessions (the field is `id`); POST the Tcl script as the body
+     to `/admin/api/livedebug?session=<id>`; then POST `…?session=<id>&action=kill`.
+  3. `update users set pw_shadow='<hash>' where email='zztest-…@example.com'`.
+  4. Use it with `DCAMP_SMOKE_EMAIL/_PW`, then delete it AND the `dcamp_people` row its first
+     login created (`where email='zztest-…@example.com'`) AND its `dcamp_api_tokens` rows (that
+     table keys on `userid` = `users.userid`, not person id).
 - **Posting tests** need an owner. Don't log in as a real member (e.g. person #5), even on the
   dev DB: auto mode refuses it. Make a throwaway account postable instead: a `dcamp_members`
   row plus a qualifying `carts`+`cart_detail` DE1 order (clone an existing carts row + its DE1
