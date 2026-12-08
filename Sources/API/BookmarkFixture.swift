@@ -39,6 +39,8 @@ actor BookmarkFixtureServer {
     /// The last dm_invite's `days` (the picker's "see N days" field).
     private(set) var lastInviteDays: String?
     private var chatPolls = 0
+    /// `message` calls so far (thread-load-error fails the first, thread-reload-error all but the first).
+    private var messageCalls = 0
 
     init() {
         items = BookmarkFixture.mode == "empty" ? [] : [BookmarkFixture.item(), BookmarkFixture.item(commentID: 12)] +
@@ -71,6 +73,12 @@ actor BookmarkFixtureServer {
             if on == "1" { items.insert(BookmarkFixture.item(messageID: mid, commentID: cid), at: 0) }
             return Data(#"{"ok":true}"#.utf8)
         case "message":
+            messageCalls += 1
+            if BookmarkFixture.mode == "thread-load-error", messageCalls == 1 { throw failure() }
+            if BookmarkFixture.mode == "thread-reload-error", messageCalls > 1 { throw failure() }
+            if BookmarkFixture.mode == "thread-auth-lost" {
+                throw DcampAPI.APIError(message: "Please log in to continue.", code: nil)
+            }
             let mid = Int(params["id"] ?? "") ?? 100
             let count = mid == 101 ? 60 : 40
             let offset = mid == 101 ? 1000 : 0

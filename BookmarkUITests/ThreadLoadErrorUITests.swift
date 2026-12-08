@@ -1,0 +1,47 @@
+import XCTest
+
+/// A topic that fails to load says so (with Try again) instead of staying blank; a failed reload
+/// keeps what's shown and says so; an expired login signs out. Offline fixture modes in
+/// BookmarkFixture.swift: thread-load-error fails the first `message` call, thread-reload-error
+/// every call after the first, thread-auth-lost answers "Please log in…".
+final class ThreadLoadErrorUITests: XCTestCase {
+    private func launch(_ mode: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["DCAMP_BOOKMARKS_TEST"] = mode
+        app.launchEnvironment["DCAMP_BOOKMARKS_SCREEN"] = "thread"
+        app.launch()
+        return app
+    }
+
+    func testFirstLoadErrorShowsTryAgainAndRecovers() {
+        let app = launch("thread-load-error")
+        XCTAssertTrue(app.staticTexts["Couldn’t load this thread"].waitForExistence(timeout: 10),
+                      "a failed first load must not leave a blank page")
+        let retry = app.buttons["Try again"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        retry.tap()
+        XCTAssertTrue(app.staticTexts["thread-subject"].waitForExistence(timeout: 10), "Try again loads the topic")
+        XCTAssertFalse(app.staticTexts["Couldn’t load this thread"].exists)
+    }
+
+    func testFailedLoadAllKeepsTheTopicAndSaysSo() {
+        let app = launch("thread-reload-error")
+        XCTAssertTrue(app.staticTexts["thread-subject"].waitForExistence(timeout: 10))
+        let loadAll = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Load all messages'")).firstMatch
+        for _ in 0..<6 where !(loadAll.exists && loadAll.isHittable) { app.swipeUp() }
+        XCTAssertTrue(loadAll.isHittable, "collapsed fixture topic shows Load all")
+        loadAll.tap()
+        let alert = app.alerts["Couldn’t refresh thread"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5), "a failed reload must say so")
+        alert.buttons.firstMatch.tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(loadAll.exists, "still collapsed, so Load all stays")
+        XCTAssertTrue(app.staticTexts["thread-subject"].exists, "what was shown stays")
+    }
+
+    func testExpiredLoginSignsOut() {
+        let app = launch("thread-auth-lost")
+        XCTAssertTrue(app.staticTexts["Welcome to dcamp"].waitForExistence(timeout: 10),
+                      "an expired login on the topic load goes to the sign-in screen")
+    }
+}
