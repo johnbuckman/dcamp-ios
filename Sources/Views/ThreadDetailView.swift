@@ -555,7 +555,8 @@ struct ThreadDetailView: View {
     private func checkOfftopic(commentID: Int) async {
         let topic = currentID
         let s = await api.offtopicSuggest(commentID: commentID)
-        if s.suggested, topic == currentID {   // not over another topic the reader moved on to offtopic = (commentID, s.subject ?? ""); showOfftopic = true }
+        // only if the reader is still on that topic (not over one they moved on to)
+        if s.suggested, topic == currentID { offtopic = (commentID, s.subject ?? ""); showOfftopic = true }
     }
     private func moveOfftopic(_ cid: Int, subject: String) {
         guard !movingOfftopic else { return }

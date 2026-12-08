@@ -178,7 +178,8 @@ struct CocktailRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AsyncImage(url: Person.absURL(cocktail.img))   // pdt_cdn paths can be relative { img in
+            // pdt_cdn image paths can be root-relative: resolve against the server
+            AsyncImage(url: Person.absURL(cocktail.img)) { img in
                 img.resizable().scaledToFill()
             } placeholder: { Color.dcBg }
             .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 6))
