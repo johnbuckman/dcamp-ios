@@ -60,7 +60,7 @@ final class SessionStore {
         if BookmarkFixture.enabled {
             me = BookmarkFixture.author
             boards = [Board(id: 1, name: "General Forum")]
-            canPost = false
+            canPost = ProcessInfo.processInfo.environment["DCAMP_BOOKMARKS_CANPOST"] != nil   // shows the composers / DM actions
             lang = ProcessInfo.processInfo.environment["DCAMP_BOOKMARKS_LANG"] ?? "en"
             if ProcessInfo.processInfo.environment["DCAMP_BOOKMARKS_BANNERS"] == "1" {   // AccountBannersUITests
                 statusBanner = "Fixture status: maintenance tonight."

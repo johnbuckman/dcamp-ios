@@ -492,6 +492,7 @@ struct DMThreadView: View {
     @Environment(SessionStore.self) private var session
     @State private var store = DMThreadStore()
     @State private var showInvite = false
+    @State private var removing: Person?      // asked to confirm (dcamp.js "Remove <name>?")
     @State private var didInitialScroll = false
     // Owned as @State so it survives the 6s poll re-renders (see ChatView) — else a
     // fresh ComposerModel per render has a nil webView and Send reads empty → no-op.
@@ -547,31 +548,34 @@ struct DMThreadView: View {
         .toolbar {
             if session.canPost { ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button { showInvite = true } label: { Label(T("Add people"), systemImage: "person.badge.plus") }
+                    // Derek (the AI assistant) is one-on-one only: no inviting others in.
+                    if !store.thread.members.contains(where: \.bot) {
+                        Button { showInvite = true } label: { Label(T("Invite"), systemImage: "person.badge.plus") }
+                    }
                     if store.thread.members.count > 1 {
                         Menu(T("Remove")) {
                             ForEach(store.thread.members) { p in
-                                Button(p.name) {
-                                    Task {
-                                        do { try await api.dmRemove(convoID: convoID, personID: p.id); await store.reload() }
-                                        catch { actionError = DMListView.message(error) }
-                                    }
-                                }
+                                Button(p.name) { removing = p }
                             }
                         }
                     }
                 } label: { Image(systemName: "person.2") }
+                .accessibilityIdentifier("dm-people-menu")
             } }
         }
         .rootSheet(isPresented: $showInvite) {
-            PeopleSearchSheet(title: T("Invite")) { r in
-                do {
-                    let id = try await api.personID(for: r)   // an owner not yet in dcamp gets an id first
-                    try await api.dmInvite(convoID: convoID, participantIDs: [id], days: 30)
-                    await store.reload()
-                    return nil
-                } catch { return DMListView.message(error) }
+            NewDMView(inviteTo: convoID) { _ in Task { await store.reload() } }
+        }
+        .confirmationDialog(removing.map { T("Remove") + " " + $0.name + "?" } ?? "",
+                            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible, presenting: removing) { p in
+            Button(T("Remove"), role: .destructive) {
+                Task {
+                    do { try await api.dmRemove(convoID: convoID, personID: p.id); await store.reload() }
+                    catch { actionError = DMListView.message(error) }
+                }
             }
+            Button(T("Cancel"), role: .cancel) {}
         }
         .task(id: convoID) { await store.start(convoID: convoID) }
         .onDisappear { store.stop() }
@@ -626,59 +630,12 @@ struct DMBubble: View {
     }
 }
 
-/// Reusable people search list. `onPick` does the async work (create/invite) and
-/// returns an error string on failure; the sheet dismisses on success.
-struct PeopleSearchSheet: View {
-    var title: String
-    var onPick: (Recipient) async -> String?
-    @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
-    @State private var results: [Recipient] = []
-    @State private var busy = false
-    @State private var error: String?
-    private let api = DcampAPI.shared
-
-    var body: some View {
-        NavigationStack {
-            List(results) { r in
-                Button {
-                    busy = true
-                    Task { if let e = await onPick(r) { error = e; busy = false } else { dismiss() } }
-                } label: {
-                    HStack(spacing: 10) {
-                        Avatar(person: r.person, size: 30)
-                        Text(r.name).foregroundStyle(Color.dcInk)
-                        Spacer()
-                        if busy { ProgressView() } else { Image(systemName: "chevron.right").font(.caption).foregroundStyle(Color.dcMuted) }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).disabled(busy)
-            }
-            .overlay {
-                if results.isEmpty {
-                    ContentUnavailableView(T("Find someone"), systemImage: "person.2",
-                                           description: Text(T("Search people by name.")))
-                }
-            }
-            .searchable(text: $query, prompt: Text(T("Search people")))
-            .onChange(of: query) { _, q in Task { await runSearch(q) } }
-            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(T("Cancel")) { dismiss() } } }
-            .alert(T("Something went wrong"), isPresented: .constant(error != nil)) {
-                Button(T("OK")) { error = nil }
-            } message: { Text(error ?? "") }
-        }
-    }
-
-    private func runSearch(_ q: String) async {
-        guard q.trimmingCharacters(in: .whitespaces).count >= 2 else { results = []; return }
-        if let r = try? await api.pingRecipients(query: q) { results = r }
-    }
-}
-
-/// New DM — multi-select people (chips) then start a 1:1 or group conversation.
+/// The people picker (dcamp.js peoplePicker): pick up to 50 people, then start a
+/// conversation, or, with `inviteTo`, add them to that one and let them see the
+/// last N days of it (default 1).
 struct NewDMView: View {
+    var inviteTo: Int? = nil
+    /// The conversation started (or invited to).
     var onCreated: (Int) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -686,7 +643,14 @@ struct NewDMView: View {
     @State private var selected: [Recipient] = []
     @State private var busy = false
     @State private var error: String?
+    @State private var days = 1
     private let api = DcampAPI.shared
+    static let maxPeople = 50
+
+    private var inviting: Bool { inviteTo != nil }
+    private var actionTitle: String {
+        (inviting ? T("Add to conversation") : T("Start conversation")) + (selected.isEmpty ? "" : " (\(selected.count))")
+    }
 
     var body: some View {
         NavigationStack {
@@ -714,7 +678,12 @@ struct NewDMView: View {
                             Image(systemName: isSelected(r) ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(isSelected(r) ? Color.dcAccent : Color.dcMuted)
                             Avatar(person: r.person, size: 30)
-                            Text(r.name).foregroundStyle(Color.dcInk)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(r.name).foregroundStyle(Color.dcInk)
+                                if let e = r.email, !e.isEmpty {
+                                    Text(e).font(.caption).foregroundStyle(Color.dcMuted)
+                                }
+                            }
                             Spacer()
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
@@ -722,19 +691,42 @@ struct NewDMView: View {
                 .overlay {
                     if results.isEmpty {
                         ContentUnavailableView(T("Find people"), systemImage: "person.2",
-                                               description: Text(T("Search by name; pick one or more.")))
+                                               description: Text(T("Search owners or people by name / email…")))
                     }
                 }
+                // The action lives down here, not in the navigation bar: on iPhone the
+                // bar hides while the search field is active, which took the button
+                // with it until you cancelled the search (the web's is always shown).
+                Divider()
+                if inviting {
+                    Stepper(value: $days, in: 0...3650) {
+                        Text(T("Allow the new people to see") + " \(days) " + T("days of this conversation"))
+                            .font(.subheadline)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .accessibilityIdentifier("invite-days")
+                } else {
+                    // Nudge people toward the AI answerbot, like the web's picker.
+                    Text(T("Tip: chat with Derek, our espresso-savvy AI answerbot"))
+                        .font(.footnote).foregroundStyle(Color.dcMuted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.top, 10)
+                }
+                Button { start() } label: {
+                    Text(actionTitle).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(DCPrimaryButtonStyle())
+                .disabled(selected.isEmpty || busy)
+                .opacity(selected.isEmpty || busy ? 0.5 : 1)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .accessibilityIdentifier("picker-start")
             }
-            .searchable(text: $query, prompt: Text(T("Search people")))
+            .searchable(text: $query, prompt: Text(T("Search owners or people by name / email…")))
             .onChange(of: query) { _, q in Task { await run(q) } }
-            .navigationTitle(selected.count > 1 ? T("New group message") : T("New message"))
+            .navigationTitle(inviting ? T("Add people to this conversation") : T("New conversation"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(T("Cancel")) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(T("Start")) { start() }.disabled(selected.isEmpty || busy).fontWeight(.semibold)
-                }
             }
             .alert(T("Something went wrong"), isPresented: .constant(error != nil)) {
                 Button(T("OK")) { error = nil }
@@ -745,6 +737,7 @@ struct NewDMView: View {
     private func isSelected(_ r: Recipient) -> Bool { selected.contains { $0.id == r.id } }
     private func toggle(_ r: Recipient) {
         if isSelected(r) { selected.removeAll { $0.id == r.id }; return }
+        guard selected.count < Self.maxPeople else { error = T("That's the limit (50 people)."); return }
         if r.personId != nil { selected.append(r); return }
         // A Decent owner not yet in dcamp: get them a dcamp id first, like the web.
         busy = true
@@ -764,7 +757,16 @@ struct NewDMView: View {
     private func start() {
         busy = true
         Task {
-            do { onCreated(try await api.dmCreate(participantIDs: selected.compactMap(\.personId))); dismiss() }
+            do {
+                let ids = selected.compactMap(\.personId)
+                if let convo = inviteTo {
+                    try await api.dmInvite(convoID: convo, participantIDs: ids, days: days)
+                    onCreated(convo)
+                } else {
+                    onCreated(try await api.dmCreate(participantIDs: ids))
+                }
+                dismiss()
+            }
             catch { self.error = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription; busy = false }
         }
     }

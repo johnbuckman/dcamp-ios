@@ -87,7 +87,6 @@ struct PersonCardView: View {
     @State private var actionError: String?
     @State private var actionErrorTitle = ""
     @State private var opening = false
-    @State private var moderated = false
     @State private var shots: [MemberShot] = []
     @State private var cocktails: [MemberCocktail] = []
     @State private var cocktailsMore: String?
@@ -129,27 +128,6 @@ struct PersonCardView: View {
                     Text(T("Please explain why you would like to report this person, and why you think they have been posting inappropriately. Your report is sent to the moderators."))
                 }
 
-            // Admins: hold every new post of theirs for review (person_card sends
-            // `moderated` to admins only).
-            if session.isAdmin {
-                Button { toggleModerate(card) } label: {
-                    Label(moderated ? T("Un-moderate") : T("Moderate"), systemImage: "hammer")
-                }
-                .disabled(busy)
-            }
-        }
-    }
-
-    private func toggleModerate(_ card: PersonCard) {
-        let want = !moderated
-        busy = true
-        Task {
-            defer { busy = false }
-            do {
-                try await api.personModerate(id: card.person.id, on: want)
-                moderated = want
-                notice = want ? T("Now moderated. Every post they make will be held for review.") : T("No longer moderated.")
-            } catch { fail(want ? T("Couldn’t moderate") : T("Couldn’t un-moderate"), error) }
         }
     }
 
@@ -193,8 +171,9 @@ struct PersonCardView: View {
     }
 
     /// Like the web's card head: avatar, badges, name, staff line, about, an id line
-    /// ("This is you" · dcamp id · your decent user id; admins also see the email
-    /// and decent id) and where they are.
+    /// ("This is you" · dcamp id · your decent user id) and where they are. The
+    /// web's admin-only extras (email, decent id, Moderate) are left out, like the
+    /// rest of Adminland.
     private func header(_ card: PersonCard) -> some View {
         let p = card.person
         return HStack(alignment: .top, spacing: 14) {
@@ -236,10 +215,8 @@ struct PersonCardView: View {
     private func idLine(_ card: PersonCard) -> String {
         var parts: [String] = []
         if isMe(card) { parts.append(T("This is you")) }
-        if session.isAdmin, let e = card.adminEmail, !e.isEmpty { parts.append(e) }
         parts.append(T("dcamp id") + " \(card.person.id)")
-        if session.isAdmin, let d = card.decentId { parts.append(T("decent id") + " " + d) }
-        else if isMe(card), let u = session.myUserID { parts.append(T("decent user id") + " " + u) }
+        if isMe(card), let u = session.myUserID { parts.append(T("decent user id") + " " + u) }
         return parts.joined(separator: " · ")
     }
 
@@ -265,7 +242,6 @@ struct PersonCardView: View {
         loading = true; defer { loading = false }
         card = try? await api.personCard(id: personID)
         muted = card?.muted ?? false
-        moderated = card?.moderated ?? false
         // Like the web: the card shows at once; shots and cocktails fill in after.
         async let s = try? api.memberShots(id: personID)
         async let c = try? api.memberCocktails(id: personID)

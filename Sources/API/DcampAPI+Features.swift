@@ -150,10 +150,6 @@ extension DcampAPI {
     func personActivity(id: Int) async throws -> PersonActivity { try await call("person_activity", ["id": String(id)]) }
     func memberShots(id: Int) async throws -> MemberShots { try await call("member_shots", ["id": String(id)]) }
     func memberCocktails(id: Int) async throws -> MemberCocktails { try await call("member_cocktails", ["id": String(id)]) }
-    /// Admins: hold every new post of theirs for review (or stop).
-    func personModerate(id: Int, on: Bool) async throws {
-        _ = try await rawData(on ? "person_moderate" : "person_unmoderate", ["id": String(id)])
-    }
     func personMute(id: Int) async throws { _ = try await rawData("person_mute", ["id": String(id)]) }
     func personUnmute(id: Int) async throws { _ = try await rawData("person_unmute", ["id": String(id)]) }
     func reportPerson(id: Int, reason: String, url: String) async throws {

@@ -31,6 +31,13 @@ enum BookmarkFixture {
 actor BookmarkFixtureServer {
     static let shared = BookmarkFixtureServer()
     private var items: [BookmarkItem]
+    /// DM people-picker tests: 21 is a 1:1 with another member, 22 a Derek DM.
+    private var dmMembers: [Int: [Person]] = [
+        21: [BookmarkFixture.author, Person(id: -6, name: "Other member", initials: "OM")],
+        22: [BookmarkFixture.author, Person(id: -10, name: "Derek", initials: "D", isBot: 1)],
+    ]
+    /// The last dm_invite's `days` (the picker's "see N days" field).
+    private(set) var lastInviteDays: String?
 
     init() {
         items = BookmarkFixture.mode == "empty" ? [] : [BookmarkFixture.item(), BookmarkFixture.item(commentID: 12)] +
@@ -78,6 +85,28 @@ actor BookmarkFixtureServer {
                                        commentCount: count, body: "<p>A post for testing the bookmark menu.</p>", author: BookmarkFixture.author),
                 comments: collapsed ? Array(comments.prefix(5)) + Array(comments.suffix(5)) : comments,
                 collapsed: collapsed ? 1 : 0, total: count, head: 5, tail: 5))
+        case "dm_thread" where Int(params["id"] ?? "") ?? 0 >= 21:
+            let convo = Int(params["id"] ?? "") ?? 21
+            let msg = DMMessage(id: 1, body: "<p>Hello there</p>", createdAt: 1_790_000_000, mine: 0,
+                                sender: dmMembers[convo]?.last)
+            return try encoder.encode(DMThread(ok: true, id: convo, members: dmMembers[convo] ?? [], messages: [msg], hasMore: 0, maxId: 1))
+        case "ping_recipients":
+            // Ann is in dcamp; Ben is a Decent owner who isn't yet (no id: dm_resolve).
+            return Data(##"{"ok":true,"recipients":[{"id":9011,"name":"Ann Owner","email":"ann@example.com"},{"name":"Ben Owner","email":"ben@example.com"}]}"##.utf8)
+        case "dm_resolve":
+            return Data(##"{"ok":true,"id":9012}"##.utf8)
+        case "dm_invite":
+            let convo = Int(params["convo"] ?? "") ?? 0
+            let names = [9011: "Ann Owner", 9012: "Ben Owner"]
+            for id in (params["participants"] ?? "").split(separator: ",").compactMap({ Int($0) }) {
+                dmMembers[convo, default: []].append(Person(id: id, name: names[id] ?? "Someone"))
+            }
+            lastInviteDays = params["days"]
+            return Data(##"{"ok":true}"##.utf8)
+        case "dm_remove":
+            let convo = Int(params["convo"] ?? "") ?? 0, person = Int(params["person"] ?? "") ?? 0
+            dmMembers[convo]?.removeAll { $0.id == person }
+            return Data(##"{"ok":true}"##.utf8)
         case "person_card":
             // Another member with posts, comments and chat (7 in all: "See all" shows).
             let now = Int(Date().timeIntervalSince1970)

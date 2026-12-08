@@ -710,15 +710,12 @@ struct PersonCard: Decodable {
     var city: String?
     var countryCode: String?
     var muted = false
-    var moderated = false          // admins only
-    var adminEmail: String?        // admins only
-    var decentId: String?          // admins only: their decentespresso.com member id
     var messages: [CardMessage] = []
     var comments: [CardMessage] = []
     var chat: [CardMessage] = []
 
     private enum CodingKeys: String, CodingKey {
-        case person, city, countryCode, muted, moderated, adminEmail, decentId, messages, comments, chat
+        case person, city, countryCode, muted, messages, comments, chat
     }
     init(person: Person) { self.person = person }
     init(from decoder: Decoder) throws {
@@ -727,9 +724,6 @@ struct PersonCard: Decodable {
         city = try? c.decodeIfPresent(String.self, forKey: .city)
         countryCode = try? c.decodeIfPresent(String.self, forKey: .countryCode)
         muted = (try? c.decodeIfPresent(FlexFlag.self, forKey: .muted))??.on ?? false
-        moderated = (try? c.decodeIfPresent(FlexFlag.self, forKey: .moderated))??.on ?? false
-        adminEmail = try? c.decodeIfPresent(String.self, forKey: .adminEmail)
-        decentId = FlexText.read(c, .decentId)
         messages = (try? c.decodeIfPresent([CardMessage].self, forKey: .messages)) ?? []
         comments = (try? c.decodeIfPresent([CardMessage].self, forKey: .comments)) ?? []
         chat = (try? c.decodeIfPresent([CardMessage].self, forKey: .chat)) ?? []
@@ -747,15 +741,6 @@ struct PersonActivity: Decodable {
         messages = (try? c.decodeIfPresent([CardMessage].self, forKey: .messages)) ?? []
         comments = (try? c.decodeIfPresent([CardMessage].self, forKey: .comments)) ?? []
         chat = (try? c.decodeIfPresent([CardMessage].self, forKey: .chat)) ?? []
-    }
-}
-
-/// A value the server may send as a string or a number, read as text.
-enum FlexText {
-    static func read<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) -> String? {
-        if let s = try? c.decodeIfPresent(String.self, forKey: key) { return s.isEmpty ? nil : s }
-        if let n = try? c.decodeIfPresent(Int.self, forKey: key) { return n == 0 ? nil : String(n) }
-        return nil
     }
 }
 

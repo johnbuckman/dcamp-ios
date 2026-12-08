@@ -202,6 +202,8 @@ struct MainView: View {
             let screen = ProcessInfo.processInfo.environment["DCAMP_BOOKMARKS_SCREEN"]
             if screen == "thread" { path = [.thread(100)] }
             else if screen == "person" { router.personID = -6 }
+            else if screen == "dm-people" { path = [.dm(21)] }
+            else if screen == "dm-derek" { path = [.dm(22)] }
             else if screen == "anchored-navigation" {
                 router.threadSiblings = [100, 101]
                 path = [.comment(100, 12)]

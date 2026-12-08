@@ -8,12 +8,11 @@ final class PersonCardTests: XCTestCase {
         return try d.decode(T.self, from: Data(json.utf8))
     }
 
-    func testCardFlagsAndAdminFieldsAreLenient() throws {
-        let c = try decode(#"{"person":{"id":3,"name":"A"},"muted":true,"moderated":"1","decent_id":4521,"admin_email":"a@example.com"}"#, as: PersonCard.self)
-        XCTAssertTrue(c.muted); XCTAssertTrue(c.moderated)
-        XCTAssertEqual(c.decentId, "4521")
+    func testCardFlagsAreLenient() throws {
+        let c = try decode(#"{"person":{"id":3,"name":"A"},"muted":"1","moderated":1,"decent_id":4521}"#, as: PersonCard.self)
+        XCTAssertTrue(c.muted)
         let plain = try decode(#"{"person":{"id":3,"name":"A"},"messages":null,"chat":[{"id":1}]}"#, as: PersonCard.self)
-        XCTAssertFalse(plain.muted); XCTAssertNil(plain.decentId)
+        XCTAssertFalse(plain.muted)
         XCTAssertTrue(plain.messages.isEmpty); XCTAssertEqual(plain.chat.count, 1)
     }
 
