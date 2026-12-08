@@ -1,11 +1,13 @@
 #if DEBUG
 import Foundation
+import UIKit
 
 /// Offline UI-test transport, opt-in only. No real server requests or bookmarks
 /// are touched. This file and the dispatch hooks are excluded from Release.
 enum BookmarkFixture {
     static var enabled: Bool { ProcessInfo.processInfo.environment["DCAMP_BOOKMARKS_TEST"] != nil }
     static var mode: String { ProcessInfo.processInfo.environment["DCAMP_BOOKMARKS_TEST"] ?? "" }
+    static var slowImages: Bool { ProcessInfo.processInfo.environment["DCAMP_SLOW_IMAGES"] != nil }
     static let author = Person(id: -5, name: "Test member", initials: "TM")
     /// A shot preview blob: pressure rising to 9 bar, flow to 2 ml/s, weight to 36 g.
     static var shotPreview: String {
@@ -74,9 +76,20 @@ actor BookmarkFixtureServer {
             let mid = Int(params["id"] ?? "") ?? 100
             let count = mid == 101 ? 60 : 40
             let offset = mid == 101 ? 1000 : 0
+            // DCAMP_SLOW_IMAGES: photos in the replies just above 101's first unread (1036)
+            // that arrive late and grow from the placeholder, as they do on a real network.
+            let photos = BookmarkFixture.slowImages && mid == 101 ? Set(1026...1035) : []
+            if !photos.isEmpty { FixtureImageProtocol.install() }
             let comments = (1...count).map {
-                Comment(id: offset + $0, messageId: mid, body: "<p>Reply \(offset + $0): saved comment destination.</p>",
-                        createdAt: 1_790_000_000 + $0, author: BookmarkFixture.author)
+                let id = offset + $0
+                // Even ids are sized the way Trix stores an upload; odd ids carry no size,
+                // like many Basecamp imports.
+                let src = "https://\(FixtureImageProtocol.host)/photo-\(id).png"
+                let photo = !photos.contains(id) ? ""
+                    : id % 2 == 0 ? "<figure class=\"attachment attachment--preview\" data-trix-attachment=\"{&quot;contentType&quot;:&quot;image/png&quot;,&quot;height&quot;:900,&quot;width&quot;:1200}\"><img src=\"\(src)\" width=\"1200\" height=\"900\"></figure>"
+                    : "<div><img src=\"\(src)\"></div>"
+                return Comment(id: id, messageId: mid, body: "<p>Reply \(id): saved comment destination.</p>" + photo,
+                               createdAt: 1_790_000_000 + $0, author: BookmarkFixture.author)
             }
             let collapsed = mid != 101 && params["c"] == nil && params["all"] != "1"
             let state = ThreadBookmarks(m: items.contains { $0.messageId == mid && $0.commentId == 0 } ? 1 : 0,
@@ -178,5 +191,43 @@ actor BookmarkFixtureServer {
     private func failure() -> DcampAPI.APIError {
         DcampAPI.APIError(message: "Bookmark test service unavailable", code: "fixture")
     }
+}
+/// Serves the slow-image fixture's photos: a 1200×900 picture per URL, each later than
+/// the last (photo-1026 after 1 s, then every 0.4 s), like a real feed of uploads.
+final class FixtureImageProtocol: URLProtocol {
+    static let host = "fixture-images.invalid"
+    nonisolated(unsafe) private static var installed = false
+
+    static func install() {
+        guard !installed else { return }
+        installed = true
+        URLProtocol.registerClass(FixtureImageProtocol.self)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == host }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    /// Every picture asked for, in order (tests read it from the log).
+    nonisolated(unsafe) private(set) static var requested: [String] = []
+
+    override func startLoading() {
+        let url = request.url!
+        Self.requested.append(url.lastPathComponent)
+        FileHandle.standardError.write(Data("FIXTURE-IMAGE requested \(url.lastPathComponent)\n".utf8))
+        let n = Int(url.lastPathComponent.filter(\.isNumber)) ?? 1026
+        let delay = 1.0 + Double(max(n - 1026, 0)) * 0.4
+        DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            let png = UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 900)).pngData { ctx in
+                UIColor(hue: CGFloat(n % 10) / 10, saturation: 0.35, brightness: 0.85, alpha: 1).setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 1200, height: 900))
+            }
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/png"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: png)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+    override func stopLoading() {}
 }
 #endif

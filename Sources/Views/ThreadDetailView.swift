@@ -26,6 +26,12 @@ struct ThreadDetailView: View {
     /// first load. Recomputing it each render made "No new messages" appear after
     /// Load all or a filter change even though the replies were unread.
     @State private var entryPosition: ThreadReadingPosition?
+    /// False from opening until the page is at its starting place (a linked reply, the
+    /// first unread, or the end), so it never shows the top first and then jumps.
+    @State private var positioned = false
+    /// The place being held while the page settles (photos above it load and grow).
+    /// Dropped as soon as the member touches, scrolls or clicks anything.
+    @State private var pin: ScrollPin?
     @State private var showAll = false          // "Load all messages" pressed for this thread
     @State private var collapsedTotal: Int?     // real comment count while the server sent a collapsed window
     @State private var collapsedHead = 10       // how many of `comments` are the head (the rest is the tail)
@@ -142,10 +148,15 @@ struct ThreadDetailView: View {
                 }
             }
             .padding(18).dcColumn()
+            .opacity(positioned ? 1 : 0)
+            // Content above the starting place grows as its photos load: hold the place.
+            .background(GeometryReader { g in
+                Color.clear.onChange(of: g.size.height) { _, _ in holdPin(proxy) }
+            })
         }
         .background(Color.dcBg)
         .scrollContentBackground(.hidden)
-        .overlay { if loading && message == nil { ProgressView() } }
+        .overlay { if (loading && message == nil) || !positioned { ProgressView() } }
         .navigationTitle(message?.displaySubject ?? "")
         .navigationBarTitleDisplayMode(.inline)
         // errorAlert (Components.swift) keeps this modifier chain light enough to type-check.
@@ -230,20 +241,25 @@ struct ThreadDetailView: View {
         }
         .task(id: currentID) {
             entryPosition = nil
+            pin = nil
+            positioned = false
             await load()
             entryPosition = initialReadingPosition
             // Deep links take priority, then unread replies. Already-read topics
             // open at the end, where the caught-up message makes their state clear.
-            try? await Task.sleep(nanoseconds: 350_000_000)
+            // Hidden until it's there: one layout pass, then a jump nobody sees.
+            try? await Task.sleep(nanoseconds: 50_000_000)
             guard !Task.isCancelled else { return }
             switch entryPosition ?? .top {
             case .comment(let id):
-                withAnimation { proxy.scrollTo("c-\(id)", anchor: commentAnchor == id ? .center : .top) }
+                pin = ScrollPin(id: "c-\(id)", anchor: commentAnchor == id ? .center : .top)
             case .bottom:
-                proxy.scrollTo("thread-bottom", anchor: .bottom)
+                pin = ScrollPin(id: "thread-bottom", anchor: .bottom)
             case .top:
                 break
             }
+            if let pin { proxy.scrollTo(pin.id, anchor: pin.anchor) }
+            positioned = true
             // Live updates: new comments + streaming @derek/@deepseek replies.
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -252,6 +268,14 @@ struct ThreadDetailView: View {
             }
         }
         }
+    }
+
+    /// Put the held place back after the page's height changed, unless the member has
+    /// done anything since it was set (then they're in charge of the scroll).
+    private func holdPin(_ proxy: ScrollViewProxy) {
+        guard let p = pin else { return }
+        guard UserActivity.last < p.since else { pin = nil; return }
+        proxy.scrollTo(p.id, anchor: p.anchor)
     }
 
     // MARK: message card
@@ -734,4 +758,11 @@ struct SinceLastVisitDivider: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
     }
+}
+
+/// A place in the thread held while it settles (see `ThreadDetailView.pin`).
+struct ScrollPin: Equatable {
+    let id: String
+    let anchor: UnitPoint
+    let since = Date()
 }

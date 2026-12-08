@@ -10,7 +10,9 @@ enum TrixBlock: Identifiable {
     case heading(AttributedString, level: Int)
     case quote([TrixBlock])
     case list(items: [AttributedString], ordered: Bool)
-    case image(URL)
+    /// `size`: the picture's pixel size when the post records it (Trix writes `width` /
+    /// `height` on an uploaded image), so its box can be reserved before it loads.
+    case image(URL, size: CGSize? = nil)
     case video(URL)
     case youtube(id: String, portrait: Bool)
     case table(rows: [[AttributedString]])
@@ -27,7 +29,7 @@ enum TrixBlock: Identifiable {
         case .heading(let a, let l): return "h\(l):\(a.description.prefix(12))"
         case .quote(let b): return "q:\(b.count)"
         case .list(let i, let o): return "l\(o ? "o" : "u"):\(i.count)"
-        case .image(let u): return "img:\(u.absoluteString)"
+        case .image(let u, _): return "img:\(u.absoluteString)"
         case .video(let u): return "vid:\(u.absoluteString)"
         case .youtube(let i, let p): return "yt:\(i)\(p ? ":p" : "")"
         case .table(let r): return "tbl:\(r.count)x\(r.first?.count ?? 0)"
@@ -82,7 +84,7 @@ enum TrixParser {
             case "hr":
                 blocks.append(.rule)
             case "img":
-                if let u = attrValue(attrs, "src").flatMap(Person.absURL) { blocks.append(.image(u)) }
+                if let u = attrValue(attrs, "src").flatMap(Person.absURL) { blocks.append(.image(u, size: imageSize(attrs))) }
             case "a":   // only YouTube embed anchors reach here (see BlockScanner)
                 if let yt = youtubeInfo(from: inner, attrs: attrs) { blocks.append(.youtube(id: yt.id, portrait: yt.portrait)) }
             case "iframe":
@@ -153,7 +155,7 @@ enum TrixParser {
     private static func mediaBlock(_ html: String, _ attrs: String) -> TrixBlock? {
         if html.range(of: "^\\s*<hr\\b", options: [.regularExpression, .caseInsensitive]) != nil { return .rule }
         if let yt = offloadedYouTube(html, attrs) { return .youtube(id: yt.id, portrait: yt.portrait) }
-        if let img = firstImageURL(html) { return .image(img) }
+        if let img = firstImageURL(html) { return .image(img, size: imageSize(firstImageTag(html) ?? "") ?? imageSize(attrs)) }
         if let vid = firstVideoURL(html, attrs) { return .video(vid) }
         if let yt = youtubeInfo(from: html, attrs: attrs) { return .youtube(id: yt.id, portrait: yt.portrait) }
         if html.range(of: "<hr", options: .caseInsensitive) != nil { return .rule }   // <figure><hr></figure>
@@ -223,6 +225,23 @@ enum TrixParser {
     }
 
     // MARK: media extraction
+
+    private static func firstImageTag(_ html: String) -> String? {
+        firstMatch(in: html, pattern: "(<img\\b[^>]*>)")
+    }
+
+    /// A picture's recorded size: `width="1200" height="900"` on the `<img>`, or the
+    /// `width`/`height` in a Trix figure's `data-trix-attachment` JSON (HTML-escaped).
+    /// Nil when either is missing or zero (Basecamp imports often have neither).
+    static func imageSize(_ attrs: String) -> CGSize? {
+        func number(_ name: String) -> Int? {
+            let patterns = ["(?:^|\\s)\(name)=\"(\\d+)\"", "(?:&quot;|\")\(name)(?:&quot;|\"):\\s*(\\d+)"]
+            for p in patterns { if let v = firstMatch(in: attrs, pattern: p).flatMap(Int.init), v > 0 { return v } }
+            return nil
+        }
+        guard let w = number("width"), let h = number("height") else { return nil }
+        return CGSize(width: w, height: h)
+    }
 
     private static func firstImageURL(_ html: String) -> URL? {
         guard let src = firstMatch(in: html, pattern: "<img[^>]+src=\"([^\"]+)\"") else { return nil }

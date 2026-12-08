@@ -158,6 +158,16 @@ are in Claude's private memory / ask John — deliberately not in this repo.
     itself off for the session. After a macOS update, retest without the
     `installArrowKeyRepeat()` call in AppDelegate.swift; if arrows repeat, delete the file and that call.
 
+18. **Opening a topic part-way down must hold its place while photos load.** Inline photos
+    used to start as a 150-pt placeholder and grow to as much as 420 pt, so a topic opened at a
+    reply (New, the bell, a bookmark) landed there and then drifted off it as each photo above
+    arrived. Now `ThreadDetailView` stays hidden behind its spinner until it's at its starting
+    place, then a `ScrollPin` puts that place back whenever the page's height changes, until the
+    member touches, scrolls or clicks anything (`UserActivity.last`). `ZoomableTrixImage` reserves
+    a photo's box from the size the post records (`<img width height>` or the Trix attachment
+    JSON, `TrixParser.imageSize`) and only fetches it within about a screen of view
+    (`NearScreenProbe`). Repro: `DCAMP_SLOW_IMAGES=1` with `DCAMP_BOOKMARKS_SCREEN=reply`.
+
 ---
 
 ## 5. Build / run / verify
@@ -189,7 +199,8 @@ pass with the `SIMCTL_CHILD_` prefix:
 | `DCAMP_SMOKE_MSG` / `_POST` / `_NOTIF` / `_M56` | run API smokes, print results to **stderr** |
 | `DCAMP_SHOT_SCREEN` = `board｜thread｜shortthread｜chat｜dms｜dm｜settings｜notifs｜ipadsummary` (`DCAMP_SHOT_THREAD=<id>` picks the thread, `DCAMP_SHOT_BOARD=<id>` the forum; Blog = 5, Docs = 6) | jump straight to a screen **and skip the push prompt** |
 | `DCAMP_SHOT_QUERY=<q>` (+ `DCAMP_SHOT_MORE=1`) | with `DCAMP_SHOT_SCREEN=search`: pre-fill the search query (sim text input doesn't register); `_MORE` expands the "Show N more results…" tail after 3s |
-| `DCAMP_BOOKMARKS_TEST=populated` + `DCAMP_BOOKMARKS_SCREEN` = `home｜bookmarks｜thread｜anchored-navigation｜dm｜dm-search｜search` | offline fixture (`BookmarkFixture.swift`, DEBUG only): signs in a test member and serves bookmarks, a thread, a 100-message DM (paged 40 at a time) and one DM search hit, with no server; `dm-search` opens that DM at message 5 |
+| `DCAMP_BOOKMARKS_TEST=populated` + `DCAMP_BOOKMARKS_SCREEN` = `home｜bookmarks｜thread｜reply｜anchored-navigation｜dm｜dm-search｜search` | offline fixture (`BookmarkFixture.swift`, DEBUG only): signs in a test member and serves bookmarks, a thread, a 100-message DM (paged 40 at a time) and one DM search hit, with no server; `dm-search` opens that DM at message 5; `reply` opens topic 101 at reply 1036 (a link to a reply) |
+| `DCAMP_SLOW_IMAGES=1` (with the bookmark fixture) | ten photos in replies 1026–1035 of topic 101 that arrive late (the first after 1 s, then every 0.4 s); even ids carry a Trix-style size, odd ids none. Each fetch is logged to stderr as `FIXTURE-IMAGE requested …` |
 
 ```bash
 env SIMCTL_CHILD_DCAMP_SMOKE_EMAIL="$TEST_EMAIL" \
