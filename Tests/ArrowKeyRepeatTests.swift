@@ -294,7 +294,13 @@ final class ArrowKeyRepeatTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(200))       // Trix follows selectionchange
         let caret = try await trixCaret(web)
         XCTAssertEqual(caret, 3)
-        // A repeat keydown from WebKit itself is cancelled: ours are the only repeats.
+        // Without the Mac flag (an iPad keyboard: nothing in Swift repeats) WebKit's
+        // own repeat must act.
+        let iPad = try await js(web, "var ev = new KeyboardEvent('keydown', {key: 'Backspace', repeat: true, bubbles: true, cancelable: true}); document.querySelector('trix-editor').dispatchEvent(ev); ev.defaultPrevented") as? Bool
+        XCTAssertEqual(iPad, false)
+        // On the Mac (ComposerWebView sets the flag) a repeat keydown from WebKit itself
+        // is cancelled: ours are the only repeats.
+        _ = try await js(web, "window.dcampSwiftRepeats = true; true")
         let ignored = try await js(web, "var ev = new KeyboardEvent('keydown', {key: 'Backspace', repeat: true, bubbles: true, cancelable: true}); document.querySelector('trix-editor').dispatchEvent(ev); ev.defaultPrevented") as? Bool
         XCTAssertEqual(ignored, true)
         let first = try await js(web, "var ev = new KeyboardEvent('keydown', {key: 'Backspace', bubbles: true, cancelable: true}); document.querySelector('trix-editor').dispatchEvent(ev); ev.defaultPrevented") as? Bool
