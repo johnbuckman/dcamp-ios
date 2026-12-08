@@ -89,7 +89,7 @@ final class NewForYouStoreTests: XCTestCase {
         s.undoManager.undo()
         XCTAssertEqual(s.visibleRows.first, first, "back in its place")
         XCTAssertEqual(s.count, 36)
-        await s.windowClosed()
+        await s.leave()
         let sent = await server.lastRead
         XCTAssertNil(sent, "undone marks never reach the server")
     }
@@ -99,7 +99,7 @@ final class NewForYouStoreTests: XCTestCase {
         await s.load()
         let picked = Array(s.rows.prefix(3))
         picked.forEach { s.mark($0) }
-        await s.windowClosed()
+        await s.leave()
         let sent = await server.lastRead
         XCTAssertEqual(sent?["items"], picked.map { "\($0.mid):\($0.latestAt)" }.joined(separator: ","))
         XCTAssertFalse(s.undoManager.canUndo)
@@ -214,6 +214,35 @@ final class NewForYouStoreTests: XCTestCase {
             XCTAssertEqual((error as? DcampAPI.APIError)?.code, "flush")
         }
         XCTAssertNil(s.actionError, "reported by the caller, not again on the next open")
+    }
+
+    func testAnOpenedTopicStaysGoneOnTheWayBack() async {
+        let (s, server) = store()
+        await s.load()
+        let row = s.rows[0]
+        s.noteOpened(row)
+        XCTAssertFalse(s.visibleRows.contains(row))
+        XCTAssertEqual(s.count, 35)
+        // Back before the server has caught up: still hidden, still counted out once.
+        await s.refreshInPlace()
+        XCTAssertFalse(s.visibleRows.contains(row))
+        XCTAssertEqual(s.count, 35)
+        // The server has marked it read.
+        await server.opened(row.mid)
+        await s.refreshInPlace()
+        XCTAssertFalse(s.rows.contains { $0.mid == row.mid })
+        XCTAssertEqual(s.count, 35)
+        XCTAssertEqual(s.visibleRows.count, 30, "re-read: the next topic moves up into the 30")
+    }
+
+    func testRefreshInPlaceKeepsLoadedPages() async {
+        let (s, _) = store()
+        await s.load()
+        await s.loadMore()
+        XCTAssertEqual(s.rows.count, 36)
+        await s.refreshInPlace()
+        XCTAssertEqual(s.rows.count, 36, "the reader's place isn't cut back to page 1")
+        XCTAssertFalse(s.canLoadMore)
     }
 
     func testOpeningATopicMarksItRead() async {

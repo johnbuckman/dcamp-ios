@@ -1,13 +1,13 @@
 import Foundation
 
-/// State behind the home "New" pill and the New window (`new_for_you`): the loaded
-/// rows, the paging cursor, the list's snapshot, the topic count, and row marks held
-/// for undo.
+/// State behind the home "New" pill and the New page (`new_for_you`): the loaded
+/// rows, the paging cursor, the list's snapshot, the topic count, topics opened from
+/// the page, and row marks held for undo.
 ///
 /// The server's read positions only move forward, so a row marked read is HELD here
-/// (hidden, undoable) and sent in one batch when the window closes, before a refresh
-/// or Mark all read, or when the app goes to the background. A held mark that never
-/// reaches the server just leaves that topic unread.
+/// (hidden, undoable) and sent in one batch when the page goes away (back to home, or
+/// into a topic), before a refresh or Mark all read, or when the app goes to the
+/// background. A held mark that never reaches the server just leaves that topic unread.
 @MainActor
 @Observable
 final class NewForYouStore {
@@ -28,14 +28,18 @@ final class NewForYouStore {
     private(set) var loadError: String?
     /// A mark that failed to reach the server; the view shows it once and clears it.
     var actionError: String?
-    /// Rows marked read in this window and not yet sent, oldest first.
+    /// Rows marked read on the page and not yet sent, oldest first.
     private(set) var held: [NewForYouItem] = []
     /// Marks being sent right now: still hidden and counted out until the answer.
     private(set) var inFlight: Set<Int> = []
     /// Bumped by each first-page load and Mark all read; an older answer is dropped.
     private var generation = 0
+    /// Topics opened from the page, with the `latest_at` their row showed. Opening one
+    /// marks it read, so it stays out of the list on the way back even if the server
+    /// hasn't caught up yet, until a newer reply lands on it.
+    private(set) var opened: [Int: Int] = [:]
 
-    /// Each mark is its own undo group ("Undo Mark Read"); the window's first-responder
+    /// Each mark is its own undo group ("Undo Mark Read"); the page's first-responder
     /// view hands this to shake-to-undo and the Mac's Edit ▸ Undo.
     let undoManager: UndoManager = {
         let u = UndoManager()
@@ -47,14 +51,21 @@ final class NewForYouStore {
 
     init(api: DcampAPI = .shared) { self.api = api }
 
-    /// Rows to show: the loaded ones minus held and in-flight marks.
+    /// Rows to show: the loaded ones minus held and in-flight marks and topics just opened.
     var visibleRows: [NewForYouItem] {
         let hidden = Set(held.map(\.mid)).union(inFlight)
-        return rows.filter { !hidden.contains($0.mid) }
+        return rows.filter { !hidden.contains($0.mid) && !isOpened($0) }
     }
 
-    /// The pill's number: topics with unread posts, less the ones marked here.
-    var count: Int { max((serverTotal ?? 0) - held.count - inFlight.count, 0) }
+    /// The pill's number: topics with unread posts, less the ones marked or opened here
+    /// that the server still counts.
+    var count: Int {
+        max((serverTotal ?? 0) - held.count - inFlight.count - rows.filter(isOpened).count, 0)
+    }
+
+    private func isOpened(_ item: NewForYouItem) -> Bool {
+        opened[item.mid].map { item.latestAt <= $0 } ?? false
+    }
     var canLoadMore: Bool { cursor != nil }
     /// Nothing left to show: loaded, no rows, no further page, no error.
     var isCaughtUp: Bool { loaded && loadError == nil && visibleRows.isEmpty && !canLoadMore }
@@ -78,6 +89,7 @@ final class NewForYouStore {
         do {
             let page = try await api.newForYou(limit: Self.pageSize)
             guard gen == generation else { return }     // a newer load or Mark all read won
+            opened = [:]
             rows = page.items
             cursor = page.nextCursor
             snapshot = page.snapshot
@@ -86,6 +98,30 @@ final class NewForYouStore {
             loaded = true
         } catch {
             if gen == generation { loadError = error.localizedDescription }
+        }
+    }
+
+    /// A topic is being opened from the page (which marks it read on the server).
+    func noteOpened(_ item: NewForYouItem) {
+        opened[item.mid] = max(opened[item.mid] ?? 0, item.latestAt)
+    }
+
+    /// Back on the page from a topic: re-read as many rows as are loaded (up to the
+    /// server's 200), so the list is current without losing the reader's place.
+    func refreshInPlace() async {
+        guard loaded, !loading, !loadingMore else { return }
+        await flush()
+        let gen = generation
+        do {
+            let page = try await api.newForYou(limit: min(max(Self.pageSize, rows.count), 200))
+            guard gen == generation else { return }
+            rows = page.items
+            cursor = page.nextCursor
+            snapshot = page.snapshot
+            serverTotal = page.totalTopics ?? page.items.count
+            loadError = nil
+        } catch {
+            if gen == generation { loadError = error.localizedDescription }   // keeps the rows, offers Retry
         }
     }
 
@@ -151,7 +187,7 @@ final class NewForYouStore {
         }
     }
 
-    /// The window's Mark all read: everything up to the first page's snapshot.
+    /// The page's Mark all read: everything up to the first page's snapshot.
     func markAll() async {
         await flush()
         guard let snapshot else { return }
@@ -186,8 +222,8 @@ final class NewForYouStore {
         await refreshCount()
     }
 
-    /// The window closed: send held marks, then re-read the count.
-    func windowClosed() async {
+    /// The page went away (back to home, or into a topic): send held marks, then re-read the count.
+    func leave() async {
         await flush()
         await refreshCount()
     }

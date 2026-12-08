@@ -1,6 +1,6 @@
 import XCTest
 
-/// The home "New" pill and the New window (johnbuckman/dcamp-ios#11), against the
+/// The home "New" pill and the New page (johnbuckman/dcamp-ios#11), against the
 /// offline `new_for_you` fixture: 36 topics, newest unread first; topic 101 was
 /// opened before (first unread reply 1036), 300 never was.
 final class NewForYouUITests: XCTestCase {
@@ -29,8 +29,13 @@ final class NewForYouUITests: XCTestCase {
     }
 
     private func row(_ app: XCUIApplication, _ mid: Int) -> XCUIElement { app.buttons["new-row-\(mid)"] }
+    private func back(_ app: XCUIApplication) {
+        let b = app.buttons["chevron.backward"].firstMatch
+        XCTAssertTrue(b.waitForExistence(timeout: 5))
+        b.tap()
+    }
 
-    func testPillCountsTopicsAndOpensTheWindow() {
+    func testPillCountsTopicsAndOpensThePage() {
         let app = launch()
         pill(app, is: "New, 36")
         screenshot(app, "home pill")
@@ -39,7 +44,7 @@ final class NewForYouUITests: XCTestCase {
         XCTAssertTrue(row(app, 100).exists)
         XCTAssertTrue(row(app, 101).frame.minY < row(app, 100).frame.minY, "newest unread first")
         XCTAssertTrue(row(app, 101).label.contains("6 unread"), row(app, 101).label)
-        screenshot(app, "window")
+        screenshot(app, "page")
     }
 
     func testCaughtUpAndError() {
@@ -74,13 +79,25 @@ final class NewForYouUITests: XCTestCase {
         app.buttons["new-for-you"].tap()
         XCTAssertTrue(row(app, 101).waitForExistence(timeout: 8))
         row(app, 101).tap()
-        // The window closes and the topic opens at reply 1036 (its first unread).
+        // The topic opens at reply 1036 (its first unread).
         let first = app.staticTexts["Reply 1036: saved comment destination."]
         XCTAssertTrue(first.waitForExistence(timeout: 10))
         XCTAssertTrue(first.isHittable, "the first unread reply is on screen")
         screenshot(app, "opened at first unread")
-        app.navigationBars.buttons.firstMatch.tap()
-        pill(app, is: "New, 35")
+        // Back comes to New, without that topic, so you can take the next one.
+        back(app)
+        XCTAssertTrue(row(app, 100).waitForExistence(timeout: 8))
+        XCTAssertTrue(row(app, 101).waitForNonExistence(timeout: 5), "opened, so read")
+        screenshot(app, "back on New")
+        row(app, 100).tap()
+        XCTAssertTrue(app.buttons["chevron.backward"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(row(app, 100).exists)
+        back(app)
+        XCTAssertTrue(row(app, 300).waitForExistence(timeout: 8))
+        XCTAssertFalse(row(app, 100).exists)
+        XCTAssertFalse(row(app, 101).exists)
+        back(app)
+        pill(app, is: "New, 34")
     }
 
     func testSwipeMarksReadAndUndoBringsItBack() {
@@ -102,7 +119,7 @@ final class NewForYouUITests: XCTestCase {
         r.swipeLeft()
         if markRead.waitForExistence(timeout: 2) { markRead.tap() }
         XCTAssertTrue(r.waitForNonExistence(timeout: 5))
-        app.buttons["new-done"].tap()
+        back(app)
         pill(app, is: "New, 35")
         app.buttons["new-for-you"].tap()
         XCTAssertTrue(row(app, 100).waitForExistence(timeout: 8))
@@ -120,14 +137,14 @@ final class NewForYouUITests: XCTestCase {
         XCTAssertTrue(r.waitForNonExistence(timeout: 5))
     }
 
-    func testMarkAllReadInTheWindow() {
+    func testMarkAllReadOnThePage() {
         let app = launch()
         pill(app, is: "New, 36")
         app.buttons["new-for-you"].tap()
         XCTAssertTrue(app.buttons["new-mark-all"].waitForExistence(timeout: 8))
         app.buttons["new-mark-all"].tap()
         XCTAssertTrue(app.staticTexts["You’re all caught up"].waitForExistence(timeout: 8))
-        app.buttons["new-done"].tap()
+        back(app)
         pill(app, is: "New")
     }
 
@@ -158,9 +175,9 @@ final class NewForYouUITests: XCTestCase {
         XCUIDevice.shared.press(.home)
         sleep(3)
         app.activate()
-        XCTAssertTrue(app.buttons["new-done"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["new-title"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["debug-undo"].waitForNonExistence(timeout: 5), "sent, so no longer undoable")
-        app.buttons["new-done"].tap()
+        back(app)
         pill(app, is: "New, 35")
     }
 
@@ -174,7 +191,7 @@ final class NewForYouUITests: XCTestCase {
         let markRead = app.buttons["Mark read"]
         if markRead.waitForExistence(timeout: 2) { markRead.tap() }
         XCTAssertTrue(r.waitForNonExistence(timeout: 5))
-        app.buttons["new-done"].tap()
+        back(app)
         let alert = app.alerts["Couldn't mark as read"]
         XCTAssertTrue(alert.waitForExistence(timeout: 8), "said when it fails, not on the next open")
         alert.buttons["OK"].tap()
@@ -184,7 +201,7 @@ final class NewForYouUITests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists, "no stale error on open")
     }
 
-    /// Shake to undo in the real window. The simulator can't be shaken from XCUITest, so
+    /// Shake to undo on the real page. The simulator can't be shaken from XCUITest, so
     /// this runs only when the shell sends the shake signal alongside it:
     /// `TEST_RUNNER_DCAMP_SHAKE_TEST=1 xcodebuild test …` while looping
     /// `xcrun simctl spawn <udid> notifyutil -p com.apple.UIKit.SimulatorShake`.

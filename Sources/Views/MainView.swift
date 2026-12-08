@@ -5,7 +5,7 @@ struct PersonRef: Identifiable { let id: Int }
 
 /// Navigation destinations for the single-column stack (mirrors the web app,
 /// which is one centered column with a persistent top bar — not master/detail).
-enum Dest: Hashable { case board(Int), thread(Int), comment(Int, Int), chat, chatAt(Int), dms, dm(Int), dmAt(Int, Int), search, find, bookmarks, reactions }
+enum Dest: Hashable { case board(Int), thread(Int), comment(Int, Int), chat, chatAt(Int), dms, dm(Int), dmAt(Int, Int), search, find, bookmarks, reactions, newForYou }
 
 /// App shell: a `NavigationStack` over the warm-paper forums home, matching the
 /// dcamp web layout. Notifications + account live in the top bar.
@@ -29,8 +29,6 @@ struct MainView: View {
     @State private var showHelp = false
     @State private var rootPresenter = RootPresenter()   // sheets of pushed screens on the Mac (gotcha 15)
     @State private var newStore = NewForYouStore()
-    @State private var showNew = false
-    @State private var pendingNewDest: Dest?            // a topic opened from the New window; pushed on dismiss
 
     var body: some View {
         VStack(spacing: 0) {
@@ -84,19 +82,12 @@ struct MainView: View {
             PersonCardView(personID: ref.id).environment(session).environment(router)
         }
         .dcSheet(isPresented: $showHelp) { HelpView() }
-        // A mark sent as the New window closed can fail after it's gone: say so here.
-        .alert(T("Couldn't mark as read"), isPresented: Binding(get: { newStore.actionError != nil && !showNew },
+        // A held mark that fails to send, on the New page or after leaving it.
+        .alert(T("Couldn't mark as read"), isPresented: Binding(get: { newStore.actionError != nil },
                                                              set: { if !$0 { newStore.actionError = nil } })) {
             Button(T("OK"), role: .cancel) {}
         } message: {
             Text(newStore.actionError ?? "")
-        }
-        .dcSheet(isPresented: $showNew, onDismiss: {
-            Task { await newStore.windowClosed() }      // send held marks, re-read the count
-            // push AFTER the sheet is gone (pushing mid-dismiss is dropped — gotcha 7)
-            if let d = pendingNewDest { pendingNewDest = nil; path.append(d) }
-        }) {
-            NewForYouView(store: newStore) { pendingNewDest = $0 }
         }
         // Sheets that pushed screens ask for via `rootSheet` (Mac only; see RootSheet.swift).
         .sheet(item: rootPresenter.binding(fullScreen: false), onDismiss: { rootPresenter.didDismiss() }) { $0.content }
@@ -127,7 +118,7 @@ struct MainView: View {
     private var stack: some View {
         NavigationStack(path: $path) {
             ForumsHomeView(path: $path, activityUnread: notifStore.unread, openActivity: { showNotifs = true },
-                           newCount: newStore.count, openNew: { showNew = true },
+                           newCount: newStore.count, openNew: { path.append(.newForYou) },
                            refreshNew: { await newStore.refreshCount() })
                 .navigationDestination(for: Dest.self) { dest in
                     destination(dest).dcWideBack().modifier(DCTextSizePreference())
@@ -161,6 +152,7 @@ struct MainView: View {
         case .search: SearchView(path: $path)
         case .find: FindForumsView()
         case .bookmarks: BookmarksView(onOpen: openBookmark)
+        case .newForYou: NewForYouView(store: newStore, path: $path)
         case .reactions: ReactionsView(onOpen: openRoute) { Task { await notifStore.refreshUnread() } }
         }
     }
@@ -249,7 +241,7 @@ struct MainView: View {
             else if screen == "search" { path = [.search] }
             else if screen == "chat" { path = [.chat] }
             else if screen == "dms" { path = [.dms] }
-            else if screen == "new" { showNew = true }
+            else if screen == "new" { path = [.newForYou] }
             else if screen == "anchored-navigation" {
                 router.threadSiblings = [100, 101]
                 path = [.comment(100, 12)]

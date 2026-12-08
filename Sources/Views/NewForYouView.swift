@@ -1,108 +1,132 @@
 import SwiftUI
 
-/// The New window (johnbuckman/dcamp-ios#11): one row per topic with unread posts,
-/// newest unread first, each with its unread count. Shaped like the Recent activity
-/// window. Tapping a row opens the topic at its first unread reply. Swipe or the
-/// row's menu marks it read without opening it (held until the window closes, so
-/// shake or ⌘Z can undo it).
+/// The New page (johnbuckman/dcamp-ios#11), pushed like a forum: one row per topic
+/// with unread posts, newest unread first, each with its unread count. Tapping a row
+/// opens the topic at its first unread reply; Back comes here again with that topic
+/// gone and the list re-read, so you can work down it. Swipe or the row's menu marks a
+/// row read without opening it (held until you leave the page, so shake or ⌘Z can
+/// undo it).
 struct NewForYouView: View {
     let store: NewForYouStore
-    /// The topic to open; MainView pushes it once this sheet has gone.
-    var onOpen: (Dest) -> Void
+    @Binding var path: [Dest]
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var reclaimFocus = 0
+    /// The first appearance loads from the top; a return from a topic re-reads in place.
+    @State private var visited = false
 
     private var rows: [NewForYouItem] { store.visibleRows }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                // Rows marked away while a page is still unloaded keep the list (and its
-                // Load more): that isn't caught up.
-                if rows.isEmpty && !store.canLoadMore {
-                    if let error = store.loadError, !store.loading {
-                        ContentUnavailableView {
-                            Label(T("Couldn't load New"), systemImage: "exclamationmark.triangle")
-                        } description: {
-                            Text(error)
-                        } actions: {
-                            Button(T("Try again")) { Task { await store.load() } }
-                                .accessibilityIdentifier("new-retry")
-                        }
-                    } else if store.isCaughtUp && !store.loading {
-                        ContentUnavailableView(T("You’re all caught up"), systemImage: "checkmark.circle",
-                                               description: Text(T("Topics with posts you haven't read will appear here.")))
-                    } else {
-                        ProgressView()
-                    }
-                } else {
-                    list
+        Group {
+            // Rows marked away while a page is still unloaded keep the list (and its
+            // Load more): that isn't caught up.
+            if rows.isEmpty && !store.canLoadMore {
+                VStack(alignment: .leading, spacing: 0) {
+                    header.padding(18)
+                    Spacer()
+                    emptyState.frame(maxWidth: .infinity)
+                    Spacer()
                 }
+                .dcColumn()
+            } else {
+                list
             }
-            .background(UndoResponder(undoManager: store.undoManager, reclaim: reclaimFocus).frame(width: 0, height: 0))
-            .navigationTitle(T("New"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if (!rows.isEmpty || store.canLoadMore) && store.snapshot != nil {
-                        Button(T("Mark all read")) { Task { await store.markAll() } }
-                            .disabled(store.loading)
-                            .accessibilityIdentifier("new-mark-all")
-                    }
-                }
-                #if DEBUG
-                // UI tests can't shake the simulator: send `undo:` down the same
-                // responder chain the Edit menu and shake use.
-                if BookmarkFixture.enabled && store.undoManager.canUndo {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Undo") { UIApplication.shared.sendAction(#selector(UndoResponderView.undo(_:)), to: nil, from: nil, for: nil) }
-                            .accessibilityIdentifier("debug-undo")
-                    }
-                }
-                #endif
+        }
+        .background(Color.dcBg)
+        .background(UndoResponder(undoManager: store.undoManager, reclaim: reclaimFocus).frame(width: 0, height: 0))
+        // No nav-bar title: the page's own header says "New", as a forum's does.
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        #if DEBUG
+        .toolbar {
+            // UI tests can't shake the simulator: send `undo:` down the same responder
+            // chain the Edit menu and shake use.
+            if BookmarkFixture.enabled && store.undoManager.canUndo {
                 ToolbarItem(placement: .topBarTrailing) {
-                    // Plain green text, not the iOS 26 prominent black-pill glass button.
-                    Button { dismiss() } label: {
-                        Text(T("Done")).fontWeight(.semibold).foregroundStyle(Color.dcAccent)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("new-done")
+                    Button("Undo") { UIApplication.shared.sendAction(#selector(UndoResponderView.undo(_:)), to: nil, from: nil, for: nil) }
+                        .accessibilityIdentifier("debug-undo")
                 }
             }
-            .alert(T("Couldn't mark as read"), isPresented: Binding(get: { store.actionError != nil },
-                                                                 set: { if !$0 { store.actionError = nil } })) {
-                Button(T("OK"), role: .cancel) {}
-            } message: {
-                Text(store.actionError ?? "")
+        }
+        #endif
+        // .task re-runs each time the page reappears (Back from a topic).
+        .task {
+            if visited { await store.refreshInPlace() } else { visited = true; await store.load() }
+            reclaimFocus += 1
+        }
+        // Leaving (Back to home, or into a topic) sends the held marks.
+        .onDisappear { Task { await store.leave() } }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .background, !store.held.isEmpty else { return }
+            // Ask for time to finish the send; if it doesn't finish the topics just
+            // stay unread.
+            let bg = UIApplication.shared.beginBackgroundTask(withName: "new-for-you-marks")
+            Task {
+                await store.flush()
+                UIApplication.shared.endBackgroundTask(bg)
             }
-            .task { await store.load() }
-            .onChange(of: scenePhase) { _, phase in
-                guard phase == .background, !store.held.isEmpty else { return }
-                // Ask for time to finish the send; if it doesn't finish the topics just
-                // stay unread.
-                let bg = UIApplication.shared.beginBackgroundTask(withName: "new-for-you-marks")
-                Task {
-                    await store.flush()
-                    UIApplication.shared.endBackgroundTask(bg)
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Text(T("New")).dcFont(size: 26, weight: .heavy).foregroundStyle(Color.dcInk)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("new-title")
+            if store.count > 0 { UnreadPip(count: store.count, color: .red, fontSize: 13) }
+            Spacer()
+            if (!rows.isEmpty || store.canLoadMore) && store.snapshot != nil {
+                Button { Task { await store.markAll() } } label: {
+                    HStack(spacing: 6) { Image(systemName: "checkmark"); Text(T("Mark all read")) }
+                        .dcFont(size: 14, weight: .semibold).foregroundStyle(Color.dcInk)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Color.dcPanel, in: Capsule())
+                        .overlay(Capsule().stroke(Color.dcLineStrong, lineWidth: 1))
                 }
+                .buttonStyle(.plain)
+                .disabled(store.loading)
+                .accessibilityIdentifier("new-mark-all")
             }
+        }
+    }
+
+    @ViewBuilder private var emptyState: some View {
+        if let error = store.loadError, !store.loading {
+            ContentUnavailableView {
+                Label(T("Couldn't load New"), systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(error)
+            } actions: {
+                Button(T("Try again")) { Task { await store.load() } }
+                    .accessibilityIdentifier("new-retry")
+            }
+        } else if store.isCaughtUp && !store.loading {
+            ContentUnavailableView(T("You’re all caught up"), systemImage: "checkmark.circle",
+                                   description: Text(T("Topics with posts you haven't read will appear here.")))
+        } else {
+            ProgressView()
         }
     }
 
     private var list: some View {
         List {
+            header
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 18, leading: 18, bottom: 8, trailing: 18))
             if let error = store.loadError {
                 Button { Task { await store.load() } } label: {
                     Label(error + " " + T("Try again"), systemImage: "exclamationmark.triangle")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+                .listRowBackground(Color.clear)
                 .accessibilityIdentifier("new-retry")
             }
             ForEach(rows) { item in
                 Button { open(item) } label: { NewForYouRow(item: item) }
                     .buttonStyle(.plain)
+                    .listRowBackground(Color.clear)
                     .accessibilityIdentifier("new-row-\(item.mid)")
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                         Button { mark(item) } label: { Label(T("Mark read"), systemImage: "checkmark") }
@@ -116,23 +140,26 @@ struct NewForYouView: View {
                 Button { Task { await store.loadMore() } } label: {
                     HStack { Spacer(); Label(T("Load more"), systemImage: "chevron.down"); Spacer() }
                 }
+                .listRowBackground(Color.clear)
                 .disabled(store.loadingMore || store.loading)
                 .accessibilityIdentifier("new-load-more")
             }
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .dcColumn()
         .refreshable { await store.load() }
         .animation(.default, value: rows.map(\.mid))
     }
 
     private func mark(_ item: NewForYouItem) {
         store.mark(item)
-        reclaimFocus += 1      // keep ⌘Z / shake pointed at this window's undo
+        reclaimFocus += 1      // keep ⌘Z / shake pointed at this page's undo
     }
 
     private func open(_ item: NewForYouItem) {
-        onOpen(item.destination)
-        dismiss()
+        store.noteOpened(item)
+        path.append(item.destination)
     }
 }
 
