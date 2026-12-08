@@ -37,7 +37,7 @@ final class NewForYouUITests: XCTestCase {
 
     func testPillCountsTopicsAndOpensThePage() {
         let app = launch()
-        pill(app, is: "New, 38")
+        pill(app, is: "New, 39")
         screenshot(app, "home pill")
         app.buttons["new-for-you"].tap()
         XCTAssertTrue(row(app, 101).waitForExistence(timeout: 8))
@@ -83,7 +83,7 @@ final class NewForYouUITests: XCTestCase {
 
     func testOpeningARowGoesToTheFirstUnreadAndClearsIt() {
         let app = launch()
-        pill(app, is: "New, 38")
+        pill(app, is: "New, 39")
         app.buttons["new-for-you"].tap()
         XCTAssertTrue(row(app, 101).waitForExistence(timeout: 8))
         row(app, 101).tap()
@@ -105,12 +105,12 @@ final class NewForYouUITests: XCTestCase {
         XCTAssertFalse(row(app, 100).exists)
         XCTAssertFalse(row(app, 101).exists)
         back(app)
-        pill(app, is: "New, 36")
+        pill(app, is: "New, 37")
     }
 
     func testSwipeMarksReadAndUndoBringsItBack() {
         let app = launch()
-        pill(app, is: "New, 38")
+        pill(app, is: "New, 39")
         app.buttons["new-for-you"].tap()
         let r = row(app, 101)
         XCTAssertTrue(r.waitForExistence(timeout: 8))
@@ -128,7 +128,7 @@ final class NewForYouUITests: XCTestCase {
         if markRead.waitForExistence(timeout: 2) { markRead.tap() }
         XCTAssertTrue(r.waitForNonExistence(timeout: 5))
         back(app)
-        pill(app, is: "New, 37")
+        pill(app, is: "New, 38")
         app.buttons["new-for-you"].tap()
         XCTAssertTrue(row(app, 100).waitForExistence(timeout: 8))
         XCTAssertFalse(row(app, 101).exists, "marked read on the server")
@@ -147,7 +147,7 @@ final class NewForYouUITests: XCTestCase {
 
     func testMarkAllReadOnThePage() {
         let app = launch()
-        pill(app, is: "New, 38")
+        pill(app, is: "New, 39")
         app.buttons["new-for-you"].tap()
         XCTAssertTrue(app.buttons["new-mark-all"].waitForExistence(timeout: 8))
         app.buttons["new-mark-all"].tap()
@@ -158,7 +158,7 @@ final class NewForYouUITests: XCTestCase {
 
     func testMarkEverythingFromTheAvatarMenuClearsNew() {
         let app = launch(mode: "late")
-        pill(app, is: "New, 38")
+        pill(app, is: "New, 39")
         app.buttons["open-account-menu"].tap()
         let item = app.buttons["Mark all read"]
         XCTAssertTrue(item.waitForExistence(timeout: 5))
@@ -186,12 +186,12 @@ final class NewForYouUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["new-title"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["debug-undo"].waitForNonExistence(timeout: 5), "sent, so no longer undoable")
         back(app)
-        pill(app, is: "New, 37")
+        pill(app, is: "New, 38")
     }
 
     func testAFailedSendAfterClosingIsReportedOnHome() {
         let app = launch(mode: "read-error")
-        pill(app, is: "New, 38")
+        pill(app, is: "New, 39")
         app.buttons["new-for-you"].tap()
         let r = row(app, 101)
         XCTAssertTrue(r.waitForExistence(timeout: 8))
@@ -203,7 +203,7 @@ final class NewForYouUITests: XCTestCase {
         let alert = app.alerts["Couldn't mark as read"]
         XCTAssertTrue(alert.waitForExistence(timeout: 8), "said when it fails, not on the next open")
         alert.buttons["OK"].tap()
-        pill(app, is: "New, 38")
+        pill(app, is: "New, 39")
         app.buttons["new-for-you"].tap()
         XCTAssertTrue(row(app, 101).waitForExistence(timeout: 8), "still unread")
         XCTAssertFalse(app.alerts.firstMatch.exists, "no stale error on open")
@@ -211,7 +211,7 @@ final class NewForYouUITests: XCTestCase {
 
     func testMentionsAndDMsAreInNew() {
         let app = launch()
-        pill(app, is: "New, 38")
+        pill(app, is: "New, 39")
         app.buttons["new-for-you"].tap()
         let chat = app.buttons["new-row-mention-9002"]
         let dm = app.buttons["new-row-dm-8"]
@@ -231,7 +231,26 @@ final class NewForYouUITests: XCTestCase {
         if markRead.waitForExistence(timeout: 2) { markRead.tap() }
         XCTAssertTrue(chat.waitForNonExistence(timeout: 5))
         back(app)
-        pill(app, is: "New, 36")
+        pill(app, is: "New, 37")
+    }
+
+    /// New reactions on your posts (the bell's roundup) are one row; it opens the
+    /// Reactions page, which clears them, so on the way back the row is gone.
+    func testReactionsOpenTheReactionsPage() {
+        let app = launch()
+        pill(app, is: "New, 39")
+        app.buttons["new-for-you"].tap()
+        let reactions = app.buttons["new-row-reactions"]
+        XCTAssertTrue(reactions.waitForExistence(timeout: 8))
+        XCTAssertTrue(reactions.label.contains("Reactions on your posts"), reactions.label)
+        reactions.tap()
+        let post = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Bookmark fixture post")).firstMatch
+        XCTAssertTrue(post.waitForExistence(timeout: 8), "the Reactions page")
+        back(app)
+        XCTAssertTrue(row(app, 101).waitForExistence(timeout: 8))
+        XCTAssertTrue(reactions.waitForNonExistence(timeout: 5), "seen, so gone")
+        back(app)
+        pill(app, is: "New, 38")
     }
 
     /// Shake to undo on the real page. The simulator can't be shaken from XCUITest, so

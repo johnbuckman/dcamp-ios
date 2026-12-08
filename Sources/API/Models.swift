@@ -995,12 +995,16 @@ enum NewForYouEntry: Identifiable, Hashable {
     case topic(NewForYouItem, mentions: [ActivityItem])
     case mention(ActivityItem)
     case dm(DMConversation)
+    /// The bell's reaction roundup (`boostsum`): new reactions on your posts. Opens the
+    /// Reactions page; read with `activity_read boosts=1`.
+    case reactions(ActivityItem)
 
     var id: String {
         switch self {
         case .topic(let t, _): "t\(t.mid)"
         case .mention(let m): "m\(m.id)"
         case .dm(let d): "d\(d.id)"
+        case .reactions: "r"
         }
     }
 
@@ -1010,6 +1014,7 @@ enum NewForYouEntry: Identifiable, Hashable {
         case .topic(let t, _): t.latestAt
         case .mention(let m): m.createdAt ?? 0
         case .dm(let d): d.lastAt ?? 0
+        case .reactions(let r): r.createdAt ?? 0
         }
     }
 
@@ -1018,7 +1023,7 @@ enum NewForYouEntry: Identifiable, Hashable {
         switch self {
         case .topic(_, let ms): ms.compactMap(\.ids).filter { !$0.isEmpty }
         case .mention(let m): [m.ids].compactMap { $0 }.filter { !$0.isEmpty }
-        case .dm: []
+        case .dm, .reactions: []
         }
     }
 }

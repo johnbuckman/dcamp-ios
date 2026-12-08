@@ -43,6 +43,10 @@ actor NewForYouFixtureServer {
     /// The bell: (notif id, kind, route, subject, preview, actor, created_at); read ids.
     private var feed: [ActivityItem] = []
     private var feedRead: Set<String> = []
+    /// The reaction roundup (`boostsum`, no ids) has been cleared.
+    private var boostsRead = false
+    /// The last `activity_read` that cleared the roundup (for tests).
+    private(set) var reactionsCleared = 0
     /// The last `activity_read` ids (for tests).
     private(set) var lastActivityRead: String?
     /// DM conversation → unread messages.
@@ -81,6 +85,9 @@ actor NewForYouFixtureServer {
         dmLastAt = now - 1200
         if mode != "empty" {
             feed = [
+                // The server's reaction roundup: synthesised, no ids (cleared with boosts=1).
+                ActivityItem(kind: "boostsum", subject: "Grinder settings for light roasts", route: "#/message/100",
+                             createdAt: now - 600, preview: "👍 and 2 more on your posts", read: 0, more: 2, ids: nil, actor: third),
                 ActivityItem(kind: "mention", subject: "Chat Room", route: "#/chat?m=3", createdAt: now - 900,
                              preview: "@Fixture are you coming to the meetup?", read: 0, more: 0, ids: "9002", actor: other),
                 ActivityItem(kind: "mention", subject: "Grinder settings for light roasts", route: "#/message/100?c=38",
@@ -108,14 +115,20 @@ actor NewForYouFixtureServer {
             return try list(params)
         case "activity_feed":
             if mode == "error" { throw failure() }
-            let items = feed.map { var i = $0; if feedRead.contains(i.ids ?? "") { i.read = 1 }; return i }
+            let items = feed.map { item -> ActivityItem in
+                var i = item
+                if feedRead.contains(i.ids ?? "") || (i.kind == "boostsum" && boostsRead) { i.read = 1 }
+                return i
+            }
             return try encode(ActivityFeedResult(ok: true, items: items, unread: items.filter { !$0.isRead }.count))
         case "activity_read":
             if mode == "read-error" { throw failure() }
             let ids = params["ids"] ?? ""
-            lastActivityRead = ids
-            if ids.isEmpty { feedRead.formUnion(feed.compactMap(\.ids)) }   // the whole bell
-            else { feedRead.formUnion(ids.split(separator: ",").map(String.init)) }
+            let boosts = params["boosts"] == "1"
+            if boosts { boostsRead = true; reactionsCleared += 1 }
+            if !boosts || !ids.isEmpty { lastActivityRead = ids }
+            if ids.isEmpty && !boosts { feedRead.formUnion(feed.compactMap(\.ids)); boostsRead = true }   // the whole bell
+            else { feedRead.formUnion(ids.split(separator: ",").map(String.init).filter { !$0.isEmpty }) }
             return Data(#"{"ok":true}"#.utf8)
         case "dm_conversations":
             if mode == "error" { throw failure() }

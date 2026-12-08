@@ -169,12 +169,13 @@ struct NewForYouView: View {
         case .topic(let t, _): path.append(t.destination)
         case .mention(let m): openRoute(m.route ?? "")
         case .dm(let d): path.append(.dm(d.id))
+        case .reactions: path.append(.reactions)      // the page clears the roundup itself
         }
     }
 }
 
 /// One row: who (with a badge: a megaphone for a topic never opened, a reply arrow,
-/// @ when it mentions you, an envelope for a DM), the title, a preview, "when · who ·
+/// @ when it mentions you, an envelope for a DM, a heart for new reactions), the title, a preview, "when · who ·
 /// where", and the red unread count.
 struct NewForYouRow: View {
     let entry: NewForYouEntry
@@ -185,11 +186,13 @@ struct NewForYouRow: View {
         case .topic(let t, _): "new-row-\(t.mid)"
         case .mention(let m): "new-row-mention-\(m.ids ?? "")"
         case .dm(let d): "new-row-dm-\(d.id)"
+        case .reactions: "new-row-reactions"
         }
     }
 
     private static let mentionHex = "#7c3aed"   // the bell's @ colour (.act-badge-mention)
     private static let dmHex = "#0ea5e9"
+    private static let reactionsHex = "#d9463e"   // the bell's heart (.act-badge-boost)
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -228,6 +231,7 @@ struct NewForYouRow: View {
         case .topic(let t, let ms): ms.first?.actor ?? t.latestAuthor
         case .mention(let m): m.actor
         case .dm(let d): d.lead
+        case .reactions(let r): r.actor
         }
     }
 
@@ -238,6 +242,7 @@ struct NewForYouRow: View {
             return t.isNew ? ("megaphone", "#ea8a0c") : ("arrowshape.turn.up.left", "#1f6fd6")
         case .mention: return ("at", Self.mentionHex)
         case .dm: return ("envelope", Self.dmHex)
+        case .reactions: return ("heart", Self.reactionsHex)
         }
     }
 
@@ -248,6 +253,7 @@ struct NewForYouRow: View {
             if DcampRoute.isChat(m.route) { T("Mentioned you in the Chat Room") }
             else { T("Mentioned you in") + " " + PlainText.strip(m.subject ?? "") }
         case .dm(let d): d.title
+        case .reactions: T("Reactions on your posts")
         }
     }
 
@@ -263,6 +269,7 @@ struct NewForYouRow: View {
         case .topic(let t, _): t.preview.map(PlainText.strip)
         case .mention(let m): m.preview.map(PlainText.strip)
         case .dm(let d): d.preview
+        case .reactions(let r): (r.preview ?? r.subject).map(PlainText.strip)
         }
     }
 
@@ -271,6 +278,7 @@ struct NewForYouRow: View {
         case .topic(let t, _): t.unreadCount
         case .mention(let m): 1 + m.moreCount
         case .dm(let d): d.unreadCount
+        case .reactions(let r): 1 + r.moreCount
         }
     }
 
@@ -281,6 +289,7 @@ struct NewForYouRow: View {
         case .mention(let m): parts = [m.createdAt.map(RelativeTime.string), m.actor?.name,
                                        DcampRoute.isChat(m.route) ? T("Chat Room") : nil]
         case .dm(let d): parts = [d.lastAt.map(RelativeTime.string), T("Direct message")]
+        case .reactions(let r): parts = [r.createdAt.map(RelativeTime.string), r.actor?.name]
         }
         return parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }

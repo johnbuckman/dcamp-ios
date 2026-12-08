@@ -25,6 +25,8 @@ final class NewForYouStore {
     private(set) var mentions: [ActivityItem] = []
     /// DM conversations with unread messages.
     private(set) var dms: [DMConversation] = []
+    /// The bell's unread reaction roundup, if any.
+    private(set) var reactions: ActivityItem?
     private(set) var cursor: String?
     /// The first page's snapshot: Mark all read goes only this far. Later pages hold
     /// older rows, so it covers them too, and a reply posted after it stays unread.
@@ -83,7 +85,8 @@ final class NewForYouStore {
             }
         }
         let floor = canLoadMore ? (rows.last?.latestAt ?? .max) : .min
-        let extras = (loose.map(NewForYouEntry.mention) + dms.map(NewForYouEntry.dm))
+        let extras = (loose.map(NewForYouEntry.mention) + dms.map(NewForYouEntry.dm)
+                      + [reactions].compactMap { $0 }.map(NewForYouEntry.reactions))
             .filter { $0.time >= floor }
             .sorted { $0.time > $1.time }
         var out: [NewForYouEntry] = []
@@ -105,14 +108,16 @@ final class NewForYouStore {
     }
 
     /// The pill's number: topics with unread posts, plus mentions outside them, plus
-    /// DM conversations with unread messages, less the ones marked or opened here.
+    /// DM conversations with unread messages, plus one for new reactions, less the ones
+    /// marked or opened here.
     var count: Int {
         let listed = countedTopicMids.union(rows.map(\.mid))
         let topics = max((serverTotal ?? 0) - rows.filter { isHidden(.topic($0, mentions: [])) }.count, 0)
         let looseMentions = mentions.filter { m in
             !(DcampRoute.messageID(from: m.route).map(listed.contains) ?? false) && !isHidden(.mention(m))
         }.count
-        return topics + looseMentions + dms.filter { !isHidden(.dm($0)) }.count
+        let reacted = reactions.map { isHidden(.reactions($0)) ? 0 : 1 } ?? 0
+        return topics + looseMentions + dms.filter { !isHidden(.dm($0)) }.count + reacted
     }
 
     var canLoadMore: Bool { cursor != nil }
@@ -137,7 +142,9 @@ final class NewForYouStore {
         }()
         var failure: String?
         switch await feed {
-        case .success(let f): mentions = f.items.filter { $0.kind == "mention" && !$0.isRead }
+        case .success(let f):
+            mentions = f.items.filter { $0.kind == "mention" && !$0.isRead }
+            reactions = f.items.first { $0.kind == "boostsum" && !$0.isRead }
         case .failure(let e): failure = e.localizedDescription
         }
         switch await convos {
@@ -310,12 +317,18 @@ final class NewForYouStore {
                 dms.removeAll { $0.id == d.id }
             } catch { failure = failure ?? error.localizedDescription }
         }
+        if batch.contains(where: { if case .reactions = $0 { true } else { false } }) {
+            do {
+                try await api.activityReadReactions()
+                reactions = nil
+            } catch { failure = failure ?? error.localizedDescription }
+        }
         if let failure { actionError = failure }
         return failure
     }
 
     /// The page's Mark all read: topics up to the first page's snapshot, every unread
-    /// mention found, and every DM listed.
+    /// mention found, every DM listed, and the reaction roundup.
     func markAll() async {
         await flush()
         guard let snapshot else { return }
@@ -334,6 +347,10 @@ final class NewForYouStore {
             for d in dms {
                 try await api.dmMarkRead(convoID: d.id)
                 dms.removeAll { $0.id == d.id }
+            }
+            if reactions != nil {
+                try await api.activityReadReactions()
+                reactions = nil
             }
         } catch {
             actionError = error.localizedDescription
@@ -357,6 +374,11 @@ final class NewForYouStore {
         rows = []
         cursor = nil
         serverTotal = 0
+        // Whether mark_read clears the reaction roundup isn't certain: clear it here too.
+        if reactions != nil {
+            try await api.activityReadReactions()
+            reactions = nil
+        }
     }
 
     /// The page went away (back to home, or into a topic): send held marks, then re-read the count.

@@ -303,6 +303,12 @@ extension DcampAPI {
         _ = try await rawData("activity_read", ["ids": csv])
     }
 
+    /// Clear the bell's reaction roundup (`activity_read boosts=1`, as the web's bell and
+    /// Reactions page do), throwing on failure. `boosts` keeps it to the roundup.
+    func activityReadReactions() async throws {
+        _ = try await rawData("activity_read", ["ids": "", "boosts": "1"])
+    }
+
     /// Mark one DM conversation read without showing it: a one-message read moves its
     /// read marker, as `markAllDMsRead` does on servers without `mark_read`.
     func dmMarkRead(convoID: Int) async throws {
