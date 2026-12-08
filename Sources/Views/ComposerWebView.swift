@@ -128,8 +128,23 @@ final class ComposerModel {
         self.html = html
     }
 
+    /// Quotes asked for before the editor is up and its draft restored: inserted
+    /// then. Sent earlier, one would be lost (the JS isn't there yet) or wiped
+    /// (restoring the draft replaces the editor's contents).
+    private var pendingQuotes: [String] = []
+    private(set) var restored = false
+
     func insertQuote(_ html: String) {
-        webView?.evaluateJavaScript("dcampInsertQuote(\(jsString(html)))")
+        guard restored, let webView else { pendingQuotes.append(html); return }
+        webView.evaluateJavaScript("dcampInsertQuote(\(jsString(html)))")
+    }
+
+    /// The editor is ready and holds its draft: send any quotes that waited.
+    func markRestored() {
+        restored = true
+        let waiting = pendingQuotes
+        pendingQuotes = []
+        waiting.forEach(insertQuote)
     }
 
     /// Swap a pasted bare URL's visible text for the fetched page title.
@@ -225,6 +240,7 @@ struct InlineComposer: View {
                     model.setPlaceholder(placeholder)
                     model.draftKey = draftKey
                     model.loadDraft()
+                    model.markRestored()
                     break
                 }
                 try? await Task.sleep(nanoseconds: 150_000_000)

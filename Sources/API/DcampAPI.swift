@@ -211,8 +211,13 @@ actor DcampAPI {
         return try await call("dm_thread", p)
     }
 
-    func dmSend(convoID: Int, bodyHTML: String) async throws {
-        _ = try await rawData("dm_send", ["convo": String(convoID), "body": bodyHTML])
+    /// Returns true when the server says this DM can't be mirrored to Basecamp
+    /// (`bc_native`: no Basecamp ping behind it).
+    @discardableResult
+    func dmSend(convoID: Int, bodyHTML: String) async throws -> Bool {
+        struct R: Decodable { var bcNative: LooseBool? }
+        let r: R = try await call("dm_send", ["convo": String(convoID), "body": bodyHTML])
+        return r.bcNative?.on ?? false
     }
 
     func dmCreate(participantIDs: [Int]) async throws -> Int {

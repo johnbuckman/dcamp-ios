@@ -113,6 +113,7 @@ struct ComposeView: View {
                 model.draftKey = draftKey
                 if let editHTML { model.loadHTML(editHTML) }
                 else { model.loadDraft() }
+                model.markRestored()
                 model.focus()
             }
         }

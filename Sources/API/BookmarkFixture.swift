@@ -20,6 +20,7 @@ enum BookmarkFixture {
 actor BookmarkFixtureServer {
     static let shared = BookmarkFixtureServer()
     private var items: [BookmarkItem]
+    private var chatPolls = 0
 
     init() {
         items = BookmarkFixture.mode == "empty" ? [] : [BookmarkFixture.item(), BookmarkFixture.item(commentID: 12)] +
@@ -85,7 +86,26 @@ actor BookmarkFixtureServer {
             }
             let page = Array(older.suffix(limit))
             return try encoder.encode(DMThread(ok: true, id: 7, members: [BookmarkFixture.author, Person(id: -6, name: "Other member")],
-                                               messages: page, hasMore: older.count > page.count ? 1 : 0, maxId: 100))
+                                               messages: page, hasMore: older.count > page.count ? 1 : 0, maxId: 100,
+                                               bcSynced: LooseBool(true)))
+        case "dm_conversations":
+            // A 1:1 whose last message has a translation, and a group of four.
+            return Data(##"{"ok":true,"has_more":0,"conversations":[{"id":7,"last_at":1790006000,"last":"<p>Bonjour à tous</p>","last_tr":"Hello everyone","last_id":100,"unread":0,"members":[{"id":-6,"name":"Other member","initials":"OM","avatar_color":"#2563eb"}]},{"id":8,"last_at":1790005000,"last":"<p>Group plans</p>","last_tr":"","last_id":90,"unread":2,"members":[{"id":-6,"name":"Other member","initials":"OM","avatar_color":"#2563eb"},{"id":-7,"name":"Third person","initials":"TP","avatar_color":"#b45309"},{"id":-8,"name":"Fourth person","initials":"FP","avatar_color":"#0f9c7c"},{"id":-9,"name":"Fifth person","initials":"FI","avatar_color":"#7c3aed"}]}]}"##.utf8)
+        case "chat":
+            // Two lines by one author (grouped), another author, then a bot reply that
+            // is still being written for the first few polls.
+            chatPolls += 1
+            let now = Int(Date().timeIntervalSince1970)
+            let derek = Person(id: -10, name: "Derek", initials: "D", isBot: 1)
+            let done = chatPolls > 14     // about 10 s of fast polling
+            let lines = [
+                ChatLine(id: 1, body: "<p>First line</p>", createdAt: now - 120, author: BookmarkFixture.author),
+                ChatLine(id: 2, body: "<p>Second line, same author</p>", createdAt: now - 110, author: BookmarkFixture.author),
+                ChatLine(id: 3, body: "<p>A reply</p>", createdAt: now - 60, author: Person(id: -6, name: "Other member", initials: "OM")),
+                ChatLine(id: 4, body: done ? "<p>Derek finished the answer.</p>" : "<p>Derek is typing</p>",
+                         createdAt: now - 30, streaming: done ? 0 : 1, author: derek),
+            ]
+            return try encoder.encode(ChatResponse(lastId: 4, lines: lines))
         default:
             throw failure()
         }

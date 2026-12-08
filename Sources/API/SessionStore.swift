@@ -53,8 +53,10 @@ final class SessionStore {
         if BookmarkFixture.enabled {
             me = BookmarkFixture.author
             boards = [Board(id: 1, name: "General Forum")]
-            canPost = false
-            lang = ProcessInfo.processInfo.environment["DCAMP_BOOKMARKS_LANG"] ?? "en"
+            let env = ProcessInfo.processInfo.environment
+            canPost = env["DCAMP_BOOKMARKS_CANPOST"] != nil          // shows the chat/DM composers
+            bcLinked = env["DCAMP_BOOKMARKS_BCLINKED"] != nil
+            lang = env["DCAMP_BOOKMARKS_LANG"] ?? "en"
             phase = .loggedIn
             return
         }

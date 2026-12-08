@@ -560,6 +560,7 @@ struct DMConversation: Codable, Identifiable {
     let id: Int
     var lastAt: Int?
     var last: String?
+    var lastTr: String?            // the server's cached translation of `last` ("" when none)
     var lastId: Int?
     var unread: Int?
     var members: [Person] = []
@@ -567,6 +568,8 @@ struct DMConversation: Codable, Identifiable {
     var title: String {
         members.isEmpty ? "Conversation" : members.map(\.name).joined(separator: ", ")
     }
+    /// The last message as plain text, translated when the server has one (dcamp.js renderConv).
+    var preview: String { PlainText.strip((lastTr?.isEmpty == false ? lastTr : last) ?? "") }
     var lead: Person? { members.first }
     var unreadCount: Int { unread ?? 0 }
 }
@@ -591,6 +594,22 @@ struct DMThread: Codable {
     var messages: [DMMessage] = []
     var hasMore: Int?
     var maxId: Int?
+    /// A Basecamp-backed conversation (a ping): what you write is cross-posted.
+    var bcSynced: LooseBool?
+}
+
+/// A server flag that may come as a Bool, a number or a string ("1"/"true").
+struct LooseBool: Codable, Equatable {
+    var on: Bool
+    init(_ on: Bool) { self.on = on }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let b = try? c.decode(Bool.self) { on = b }
+        else if let n = try? c.decode(Int.self) { on = n != 0 }
+        else if let s = try? c.decode(String.self) { on = ["1", "true", "yes"].contains(s.lowercased()) }
+        else { on = false }
+    }
+    func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(on) }
 }
 
 struct Recipient: Codable, Identifiable {

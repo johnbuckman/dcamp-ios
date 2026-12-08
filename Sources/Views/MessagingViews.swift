@@ -40,6 +40,64 @@ struct SendBar: View {
     }
 }
 
+/// The quote dcamp.js commitQuote inserts: "@Author wrote:" (a mention, then a link
+/// to the source) above a blockquote of the quoted text as plain text.
+enum QuoteHTML {
+    @MainActor static func make(_ html: String, aid: Int?, aname: String?, src: String?) -> String {
+        func esc(_ s: String) -> String {
+            s.replacingOccurrences(of: "&", with: "&amp;")
+                .replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: ">", with: "&gt;")
+                .replacingOccurrences(of: "\"", with: "&quot;")
+                .replacingOccurrences(of: "'", with: "&#39;")
+        }
+        let body = "<blockquote>" + esc(PlainText.strip(html))
+            .replacingOccurrences(of: "\n+", with: "<br>", options: .regularExpression) + "</blockquote>"
+        guard let aid, let aname, !aname.isEmpty else { return body }
+        let wrote = (src?.isEmpty == false) ? "<a href=\"\(esc(src!))\">\(esc(T("wrote"))):</a>" : "\(esc(T("wrote"))):"
+        return "<a href=\"#/p/\(aid)\">@\(esc(aname))</a> \(wrote)<br>" + body
+    }
+}
+
+/// The blinking block after a bot reply that is still being written (the web's
+/// `.streaming .content::after`).
+struct StreamingCaret: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+            let on = Int(ctx.date.timeIntervalSinceReferenceDate * 2) % 2 == 0
+            RoundedRectangle(cornerRadius: 1).frame(width: 7, height: 16).opacity(on ? 0.55 : 0)
+        }
+        // A blinking view is fully transparent half the time, which hides it from
+        // VoiceOver; a steady representation says it's still being written.
+        .accessibilityRepresentation { Text(T("Writing…")) }
+        .accessibilityIdentifier("streaming-caret")
+    }
+}
+
+/// How chat lines group (dcamp.js viewChat append): a line by the same author as
+/// the one before continues it (no avatar, name or divider), and a time is shown
+/// only when it reads differently from the last one shown.
+struct ChatGroupedLine: Identifiable {
+    let line: ChatLine
+    let continuation: Bool
+    let showTime: Bool
+    var id: Int { line.id }
+
+    @MainActor static func group(_ lines: [ChatLine]) -> [ChatGroupedLine] {
+        var out: [ChatGroupedLine] = []
+        var prevAuthor: Int?
+        var prevWhen = ""
+        for l in lines {
+            let cont = prevAuthor != nil && prevAuthor == l.author?.id
+            let when = RelativeTime.string(l.createdAt)
+            out.append(ChatGroupedLine(line: l, continuation: cont, showTime: when != prevWhen))
+            prevAuthor = l.author?.id
+            prevWhen = when
+        }
+        return out
+    }
+}
+
 /// A flat author-headed message row (chat + DM + comments), matching the web:
 /// name + DECENT + machine badge on top, rendered body below.
 struct LineRow: View {
@@ -47,13 +105,19 @@ struct LineRow: View {
     let html: String
     let createdAt: Int?
     var translated: String? = nil
+    /// Same author as the line above: no avatar or name (chat grouping).
+    var continuation = false
+    var showTime = true
+    var streaming = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Avatar(person: author, size: 36, tappable: true)   // web shows a per-line avatar; native was missing it
+            if continuation { Color.clear.frame(width: 36, height: 1) }
+            else { Avatar(person: author, size: 36, tappable: true) }   // web shows a per-line avatar
             VStack(alignment: .leading, spacing: 5) {
-                AuthorLine(person: author, date: createdAt)
+                if !continuation { AuthorLine(person: author, date: showTime ? createdAt : nil) }
                 TranslatableText(original: html, translated: translated, paragraphSpacing: 4).dcFont(size: 15)
+                if streaming { StreamingCaret().foregroundStyle(Color.dcInk) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -82,11 +146,29 @@ final class ChatStore {
             await reload()
         }
         realtime.start(interval: 3) { [weak self] in await self?.poll() ?? false }
+        followStreaming()
     }
-    func stop() { realtime.stop() }
+    func stop() { realtime.stop(); streamTask?.cancel(); streamTask = nil }
     func reload() async {
         if let r = try? await api.chatLines() {
             lines = r.lines; lastID = r.lastId ?? lines.last?.id ?? 0
+        }
+        followStreaming()
+    }
+    /// While a bot reply is being written, poll every 0.8 s so it types itself out
+    /// (dcamp.js startChatStream); back to the normal pace once it's done.
+    private var streamTask: Task<Void, Never>?
+    private func followStreaming() {
+        guard streamTask == nil, lines.contains(where: { ($0.streaming ?? 0) != 0 }) else { return }
+        streamTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(800))
+                guard let self, !Task.isCancelled else { return }
+                _ = await self.poll()
+                if !self.lines.contains(where: { ($0.streaming ?? 0) != 0 }) { break }
+            }
+            // A cancelled loop (stop()) leaves the handle alone: a restart may own it now.
+            if !Task.isCancelled { self?.streamTask = nil }
         }
     }
     /// true when new or still-streaming lines came in (keeps the poller fast)
@@ -109,6 +191,7 @@ final class ChatStore {
             lines = updated
         }
         lastID = max(lastID, r.lastId ?? lines.last?.id ?? lastID)
+        followStreaming()
         return !r.lines.isEmpty
     }
     var sendError: String?
@@ -133,6 +216,13 @@ struct ChatView: View {
     @State private var composerModel = ComposerModel()
     private let api = DcampAPI.shared
 
+    /// Quote a whole line into the composer, as shown (translated when it is). Like
+    /// the web, a chat or DM quote names the author but links no source.
+    private func quote(_ line: ChatLine) {
+        let shown = (line.bodyTr?.isEmpty == false) ? line.bodyTr! : line.html
+        composerModel.insertQuote(QuoteHTML.make(shown, aid: line.author?.id, aname: line.author?.name, src: nil))
+    }
+
     private func copyChatLink(_ id: Int) {
         UIPasteboard.general.string = "https://decentespresso.com/support/dcamp/#/chat?m=\(id)"
     }
@@ -144,10 +234,17 @@ struct ChatView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         SummarizeBar(kind: .chat).padding(.bottom, 4)
                         VStack(spacing: 0) {
-                            ForEach(store.lines) { line in
+                            ForEach(ChatGroupedLine.group(store.lines)) { g in
+                                let line = g.line
+                                // A divider only between authors (dcamp.css .chat-line.cont).
+                                if g.continuation == false, line.id != store.lines.first?.id {
+                                    Divider().background(Color.dcLine)
+                                }
                                 // Chat lines have NO reactions on the web (boosts are messages/comments only).
                                 HStack(alignment: .top) {
-                                    LineRow(author: line.author, html: line.html, createdAt: line.createdAt, translated: line.bodyTr)
+                                    LineRow(author: line.author, html: line.html, createdAt: line.createdAt, translated: line.bodyTr,
+                                            continuation: g.continuation, showTime: g.showTime,
+                                            streaming: (line.streaming ?? 0) != 0)
                                     if session.isAdmin {
                                         Menu {
                                             Button { editingLine = line } label: { Label(T("Edit"), systemImage: "pencil") }
@@ -155,13 +252,16 @@ struct ChatView: View {
                                         } label: { Image(systemName: "ellipsis").foregroundStyle(Color.dcMuted).padding(4) }
                                     }
                                 }
+                                .padding(.top, g.continuation ? 0 : 6)
                                 .padding(.bottom, 4)
                                 .background(highlighted == line.id ? Color.yellow.opacity(0.25) : Color.clear)
                                 .id(line.id)
                                 .contextMenu {
+                                    if session.canPost {
+                                        Button { quote(line) } label: { Label(T("Quote & reply"), systemImage: "quote.opening") }
+                                    }
                                     Button { copyChatLink(line.id) } label: { Label(T("Link to this"), systemImage: "link") }
                                 }
-                                Divider().background(Color.dcLine)
                             }
                         }
                         .dcCard(padding: 8)
@@ -276,7 +376,24 @@ struct DMListView: View {
         }) {
             NewDMView { convoID in pendingConvo = convoID }
         }
-        .task { if convos.isEmpty { await reload() } }
+        .task {
+            if convos.isEmpty { await reload() }
+            reopenLast()
+        }
+    }
+
+    /// The last conversation you had open, reopened when the list shows beside it
+    /// (dcamp.js select(): auto-open dcamp_last_dm if it's still in the list).
+    static var lastOpened: Int? {
+        get {
+            let v = UserDefaults.standard.object(forKey: "dcamp_last_dm")
+            return (v as? Int) ?? (v as? String).flatMap { Int($0) }
+        }
+        set { UserDefaults.standard.set(newValue, forKey: "dcamp_last_dm") }
+    }
+    private func reopenLast() {
+        guard twoPane, selected == nil, let last = Self.lastOpened, convos.contains(where: { $0.id == last }) else { return }
+        selected = last
     }
 
     private var listColumn: some View {
@@ -389,10 +506,10 @@ struct DMConversationRow: View {
     let convo: DMConversation
     var body: some View {
         HStack(spacing: 12) {
-            Avatar(person: convo.lead, size: 44)
+            DMAvatarStack(members: convo.members)
             VStack(alignment: .leading, spacing: 2) {
                 Text(convo.title).dcFont(size: 16, weight: .bold).foregroundStyle(Color.dcInk).lineLimit(1)
-                Text(PlainText.strip(convo.last ?? "")).dcFont(size: 14).foregroundStyle(Color.dcInkSoft).lineLimit(1)
+                Text(convo.preview).dcFont(size: 14).foregroundStyle(Color.dcInkSoft).lineLimit(1)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 4) {
@@ -406,6 +523,25 @@ struct DMConversationRow: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 12)
         .contentShape(Rectangle())
+    }
+}
+
+/// Up to three members' avatars, overlapping (dcamp.css .dm-avs).
+struct DMAvatarStack: View {
+    let members: [Person]
+    var body: some View {
+        let shown = Array(members.prefix(3))
+        let size: CGFloat = shown.count > 1 ? 34 : 44
+        HStack(spacing: -10) {
+            ForEach(shown) { p in
+                Avatar(person: p, size: size)
+                    .overlay(Circle().stroke(Color.dcPanel, lineWidth: 2))
+            }
+        }
+        .frame(minWidth: 44, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(shown.map(\.name).joined(separator: ", "))
+        .accessibilityIdentifier("dm-avatars")
     }
 }
 
@@ -438,9 +574,28 @@ final class DMThreadStore {
             if thread.messages.isEmpty { loadError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription }
         }
         realtime.start(interval: 6) { [weak self] in await self?.pollTick() ?? false }
+        followStreaming()
     }
-    func stop() { realtime.stop() }
+    func stop() { realtime.stop(); streamTask?.cancel(); streamTask = nil }
     func reload() async { if let t = try? await api.dmThread(convoID: convoID) { apply(t) } }
+
+    /// While a bot reply is being written, refresh every 0.8 s so it types itself
+    /// out (dcamp.js startStreamTimer); the normal pace resumes when it's done.
+    private var streamTask: Task<Void, Never>?
+    private var isStreaming: Bool { thread.messages.contains { ($0.streaming ?? 0) != 0 } }
+    private func followStreaming() {
+        guard streamTask == nil, isStreaming else { return }
+        streamTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(800))
+                guard let self, !Task.isCancelled else { return }
+                await self.reload()
+                if !self.isStreaming { break }
+            }
+            // A cancelled loop (stop()) leaves the handle alone: a restart may own it now.
+            if !Task.isCancelled { self?.streamTask = nil }
+        }
+    }
     /// A timed refresh: tells the server how idle we are; true when a new message came in.
     private func pollTick() async -> Bool {
         let before = thread.maxId ?? thread.messages.last?.id
@@ -457,6 +612,7 @@ final class DMThreadStore {
         if !window.messages.isEmpty { loadError = nil }
         thread = window
         thread.messages = merged.messages
+        followStreaming()
     }
 
     /// The loaded messages before the new window, then the window (server order; ids
@@ -490,10 +646,19 @@ final class DMThreadStore {
         return !older.isEmpty
     }
     var sendError: String?
+    /// Set once per conversation when the server says it can't be mirrored to Basecamp.
+    var notMirroredNotice = false
+    private static var warnedNotMirrored = Set<Int>()
     func send(html: String) async -> Bool {
         guard !PlainText.strip(html).isEmpty else { return false }
         UserActivity.touch()
-        do { try await api.dmSend(convoID: convoID, bodyHTML: html); await reload(); return true }
+        do {
+            let native = try await api.dmSend(convoID: convoID, bodyHTML: html)
+            if native, !Self.warnedNotMirrored.contains(convoID) {
+                Self.warnedNotMirrored.insert(convoID); notMirroredNotice = true
+            }
+            await reload(); return true
+        }
         catch { sendError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription; return false }
     }
 }
@@ -514,7 +679,14 @@ struct DMThreadView: View {
     // Owned as @State so it survives the 6s poll re-renders (see ChatView) — else a
     // fresh ComposerModel per render has a nil webView and Send reads empty → no-op.
     @State private var composerModel = ComposerModel()
+    @Environment(SessionStore.self) private var session
     private let api = DcampAPI.shared
+
+    /// Quote a whole message into the composer, as shown (translated when it is).
+    private func quote(_ m: DMMessage) {
+        let shown = (m.bodyTr?.isEmpty == false) ? m.bodyTr! : m.html
+        composerModel.insertQuote(QuoteHTML.make(shown, aid: m.sender?.id, aname: m.sender?.name, src: nil))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -539,6 +711,11 @@ struct DMThreadView: View {
                         }
                         ForEach(store.thread.messages) { m in
                             DMBubble(message: m, showSender: store.thread.members.count > 2)
+                                .contextMenu {
+                                    if session.canPost {
+                                        Button { quote(m) } label: { Label(T("Quote & reply"), systemImage: "quote.opening") }
+                                    }
+                                }
                                 .background(flashID == m.id ? Color.dcAccent.opacity(0.15) : .clear,
                                             in: RoundedRectangle(cornerRadius: 14))
                                 .animation(.easeOut(duration: 0.6), value: flashID)
@@ -621,6 +798,15 @@ struct DMThreadView: View {
             InlineComposer(placeholder: T("Write a direct message… (rich text, @mention)"), model: composerModel, draftKey: "dm:\(convoID)") { html in
                 await store.send(html: html)
             }
+            // Only a Basecamp-backed conversation, and only when you're linked (dcamp.js).
+            if session.bcLinked, store.thread.bcSynced?.on == true {
+                Text(T("What you write will be cross-posted to Basecamp."))
+                    .font(.caption).foregroundStyle(Color.dcMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.bottom, 8)
+                    .background(Color.dcBg)
+                    .accessibilityIdentifier("dm-bc-note")
+            }
         }
         .background(Color.dcBg)
         .navigationTitle(store.thread.members.map(\.name).joined(separator: ", "))
@@ -638,7 +824,12 @@ struct DMThreadView: View {
         }
         .task(id: notice) {
             guard notice != nil else { return }
-            do { try await Task.sleep(for: .seconds(3)); notice = nil } catch {}
+            do { try await Task.sleep(for: .seconds(notice?.count ?? 0 > 80 ? 6 : 3)); notice = nil } catch {}
+        }
+        .onChange(of: store.notMirroredNotice) { _, on in
+            guard on else { return }
+            store.notMirroredNotice = false
+            notice = T("dcamp cannot create new chats that are copied to basecamp. This chat will remain only in dcamp and not be synced to basecamp.")
         }
         .alert(T("Couldn’t send"), isPresented: Binding(get: { store.sendError != nil }, set: { if !$0 { store.sendError = nil } })) {
             Button(T("OK")) { store.sendError = nil }
@@ -664,7 +855,10 @@ struct DMThreadView: View {
                 return nil
             }
         }
-        .task(id: convoID) { await store.start(convoID: convoID) }
+        .task(id: convoID) {
+            DMListView.lastOpened = convoID     // reopened next time on iPad (dcamp.js dcamp_last_dm)
+            await store.start(convoID: convoID)
+        }
         .onDisappear { store.stop() }
     }
 }
@@ -757,6 +951,9 @@ struct DMBubble: View {
                 .dcFont(size: 15)
                 .foregroundStyle(message.isMine ? Color.white : Color.dcInk)
                 .environment(\.dcLinkOverride, message.isMine ? Color.white : nil)   // blue links vanish on the blue bubble
+            if (message.streaming ?? 0) != 0 {
+                StreamingCaret().foregroundStyle(message.isMine ? Color.white : Color.dcInk)
+            }
             Text(RelativeTime.string(message.createdAt))
                 .dcFont(size: 11)
                 .foregroundStyle(message.isMine ? Color.white.opacity(0.75) : Color.dcMuted)
