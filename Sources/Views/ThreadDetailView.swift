@@ -44,7 +44,12 @@ struct ThreadDetailView: View {
     @State private var moveError: String?
     @State private var composeError: String?
     @State private var bookmarkError: String?
-    @State private var bookmarkNotice: String?
+    @State private var bookmarkNotice: String?          // short confirmation bar: bookmark, follow, status
+    @State private var following: Bool?          // nil = not offered (signed out / older server)
+    @State private var followBusy = false
+    @State private var statusBusy = false
+    @State private var actionError: String?
+    @State private var actionErrorTitle = ""
 
     private let api = DcampAPI.shared
 
@@ -142,12 +147,10 @@ struct ThreadDetailView: View {
         .overlay { if loading && message == nil { ProgressView() } }
         .navigationTitle(message?.displaySubject ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .alert(T("Couldn’t post"), isPresented: Binding(get: { composeError != nil }, set: { if !$0 { composeError = nil } })) {
-            Button(T("OK")) { composeError = nil }
-        } message: { Text(composeError ?? "") }
-        .alert(T("Couldn’t update bookmark"), isPresented: Binding(get: { bookmarkError != nil }, set: { if !$0 { bookmarkError = nil } })) {
-            Button(T("OK")) { bookmarkError = nil }
-        } message: { Text(bookmarkError ?? "") }
+        // errorAlert (Components.swift) keeps this modifier chain light enough to type-check.
+        .errorAlert(T("Couldn’t post"), message: $composeError)
+        .errorAlert(T("Couldn’t update bookmark"), message: $bookmarkError)
+        .errorAlert(actionErrorTitle, message: $actionError)
         .overlay(alignment: .bottom) {
             if let bookmarkNotice {
                 Text(bookmarkNotice).font(.subheadline.weight(.semibold))
@@ -268,11 +271,76 @@ struct ThreadDetailView: View {
                 Spacer(minLength: 0)
                 messageMenu(m)
             }
+            // Full width, like the web's byline: beside the avatar the three-way status
+            // switch didn't fit on an iPhone and its labels were cut off.
+            topicMeta(m)
             TranslatableText(original: m.html, translated: m.bodyTr, onRoute: route).dcFont(size: 16)
             BoostBar(type: "message", id: m.id, boosts: m.boosts ?? Boosts()) { await load() }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .dcCard()
+    }
+
+    /// Under the byline, like the web: the category pill, or on Problems the author's
+    /// (or an admin's) Unsolved / Solved / Closed switch; then the Follow toggle.
+    @ViewBuilder private func topicMeta(_ m: MessageDetail) -> some View {
+        let canSetStatus = isProblemsThread(m) && canModify(m.author?.id)
+        let pill = m.categoryName.flatMap { $0.isEmpty ? nil : $0 }
+        if canSetStatus || pill != nil || following != nil {
+            FlowLayout(hSpacing: 8) {
+                if canSetStatus { statusSwitch(m) }
+                else if let pill { CategoryPill(name: pill, emoji: m.categoryEmoji) }
+                if let following { followButton(following) }
+            }
+        }
+    }
+
+    /// The server's status tokens; Closed is "notaproblem" (dcamp.js statusTokenFor).
+    private static let statusOptions: [(token: String, label: String, icon: String)] = [
+        ("unsolved", "Unsolved", "smallcircle.filled.circle"),
+        ("solved", "Solved", "checkmark.circle"),
+        ("notaproblem", "Closed", "xmark.circle"),
+    ]
+    static func statusToken(_ categoryName: String?) -> String {
+        switch categoryName { case "Solved": "solved"; case "Closed": "notaproblem"; default: "unsolved" }
+    }
+
+    private func statusSwitch(_ m: MessageDetail) -> some View {
+        let current = Self.statusToken(m.categoryName)
+        return HStack(spacing: 0) {
+            ForEach(Self.statusOptions, id: \.token) { opt in
+                let on = opt.token == current
+                Button { setStatus(opt.token, for: m) } label: {
+                    Label(T(opt.label), systemImage: opt.icon)
+                        .dcFont(size: 13, weight: on ? .semibold : .regular)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .foregroundStyle(on ? Color.white : Color.dcInkSoft)
+                        .background(on ? Color.dcAccent : Color.clear, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(statusBusy)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityIdentifier("status-\(opt.token)")
+            }
+        }
+        .padding(2)
+        .background(Color.dcPanel, in: Capsule())
+        .overlay(Capsule().stroke(Color.dcLine))
+    }
+
+    private func followButton(_ on: Bool) -> some View {
+        Button { toggleFollow() } label: {
+            Label(on ? T("Following") : T("Follow"), systemImage: on ? "checkmark" : "bell")
+                .dcFont(size: 13, weight: .semibold)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .foregroundStyle(on ? Color.dcAccentInk : Color.dcInkSoft)
+                .background(Color.dcPanel, in: Capsule())
+                .overlay(Capsule().stroke(on ? Color.dcAccent : Color.dcLine))
+        }
+        .buttonStyle(.plain)
+        .disabled(followBusy)
+        .accessibilityHint(on ? T("Stop notifications for new comments on this thread") : T("Get notified of new comments on this thread"))
+        .accessibilityIdentifier("thread-follow")
     }
 
     private func messageMenu(_ m: MessageDetail) -> some View {
@@ -287,16 +355,6 @@ struct ThreadDetailView: View {
             }
             if canModify(m.author?.id) {
                 Button { editingMessage = m } label: { Label(T("Edit"), systemImage: "pencil") }
-                // Problems-status control only applies to threads on the Problems board
-                // (matches the web: isProblemsProject && author-or-admin). The server
-                // tokens are unsolved / solved / notaproblem — NOT active/closed.
-                if isProblemsThread(m) {
-                    Menu(T("Mark as")) {
-                        Button(T("Unsolved")) { setStatus("unsolved", for: m.id) }
-                        Button(T("Solved")) { setStatus("solved", for: m.id) }
-                        Button(T("Closed")) { setStatus("notaproblem", for: m.id) }
-                    }
-                }
                 if session.isAdmin {
                     Button { pin(m) } label: { Label(m.pinned == 1 ? T("Unpin") : T("Pin"), systemImage: "pin") }
                 }
@@ -458,8 +516,54 @@ struct ThreadDetailView: View {
         composerModel.insertQuote(out)
         scrollTick += 1
     }
-    private func setStatus(_ status: String, for id: Int) { Task { await api.messageSetStatus(id: id, status: status); await load() } }
-    private func pin(_ m: MessageDetail) { Task { await api.messagePin(id: m.id, pinned: m.pinned != 1); await load() } }
+    private func setStatus(_ token: String, for m: MessageDetail) {
+        guard token != Self.statusToken(m.categoryName), !statusBusy else { return }
+        statusBusy = true
+        Task {
+            defer { statusBusy = false }
+            do {
+                let r = try await api.messageSetStatus(id: m.id, status: token)
+                guard message?.id == m.id else { return }   // moved on to another topic meanwhile
+                if let id = r.categoryId {
+                    message?.categoryId = id
+                    message?.categoryName = r.categoryName ?? Self.statusOptions.first { $0.token == token }?.label
+                    message?.categoryEmoji = r.categoryEmoji
+                } else {
+                    await load()   // no category in the reply: don't keep the old id (an edit would restore it)
+                }
+                bookmarkNotice = T("Status updated")
+            } catch { fail(T("Couldn’t update status"), error) }
+        }
+    }
+
+    /// Show a failed action, or sign out if the login has expired (like ShareToDMView).
+    private func fail(_ title: String, _ error: Error) {
+        if let e = error as? DcampAPI.APIError, e.isAuthLost { Task { await session.authLost() }; return }
+        actionErrorTitle = title
+        actionError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription
+    }
+    private func toggleFollow() {
+        guard let on = following, !followBusy else { return }
+        followBusy = true
+        let topic = currentID
+        Task {
+            defer { followBusy = false }
+            do {
+                let now = try await api.threadFollow(id: topic, follow: !on)
+                guard currentID == topic else { return }   // moved on to another topic meanwhile
+                following = now
+                bookmarkNotice = now ? T("Following this thread.")
+                    : T("You won’t be notified about this thread any more, and it’s left out of your summaries.")
+            } catch { fail(T("Couldn’t follow thread"), error) }
+        }
+    }
+
+    private func pin(_ m: MessageDetail) {
+        Task {
+            do { try await api.messagePin(id: m.id, pinned: m.pinned != 1); await load() }
+            catch { fail(m.pinned == 1 ? T("Couldn’t unpin") : T("Couldn’t pin"), error) }
+        }
+    }
     /// After a comment posts, ask the server whether it reads as off-topic; if so
     /// offer to split it into its own thread. Only when the server has it on (`offtopic_on`), like the web.
     private func checkOfftopic(commentID: Int) async {
@@ -484,8 +588,18 @@ struct ThreadDetailView: View {
             }
         }
     }
-    private func deleteMessage(_ m: MessageDetail) { Task { await api.messageStatus(id: m.id, status: "deleted"); dismiss() } }
-    private func deleteComment(_ c: Comment) { Task { await api.commentDelete(id: c.id); await load() } }
+    private func deleteMessage(_ m: MessageDetail) {
+        Task {
+            do { try await api.messageStatus(id: m.id, status: "deleted"); dismiss() }
+            catch { fail(T("Couldn’t delete"), error) }   // stay on the topic: it wasn't deleted
+        }
+    }
+    private func deleteComment(_ c: Comment) {
+        Task {
+            do { try await api.commentDelete(id: c.id); await load() }
+            catch { fail(T("Couldn’t delete"), error) }
+        }
+    }
 
     private func route(_ token: String) {
         let path = token.hasPrefix("/") ? String(token.dropFirst()) : token
@@ -521,6 +635,7 @@ struct ThreadDetailView: View {
             bookmarks.applyThread(resp.bookmarks, messageID: requestedID, at: revision)
             message = resp.message
             comments = resp.comments ?? []
+            following = session.me == nil ? nil : resp.following?.on
             if lastVisitFor != requestedID { lastVisit = resp.lastVisit; lastVisitFor = requestedID }
             applyCollapse(resp)
         }

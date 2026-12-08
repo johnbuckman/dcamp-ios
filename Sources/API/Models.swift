@@ -93,8 +93,10 @@ struct Bootstrap: Codable {
     var dcampTheme: String?      // "light" | "dark" | "" (system) — synced with the web ui-pref
     var myEmail: String?
     var offtopicOn: Int?         // whether off-topic auto-split is enabled
-    var reopened: Int?           // account was reopened this session → toast
-    var status: String?          // account/status banner text
+    var reopened: FlexFlag?      // account was reopened this session → "Welcome back" notice
+    var status: String?          // server status banner text, shown above every page
+    var bcLinkExpired: FlexFlag? // linked Basecamp login no longer works → banner (a flag: never fail bootstrap)
+    var bcLinkError: String?     // why: "expired" | "no_access"
     var projects: [Board] = []
     var categories: [Category]?
 
@@ -172,6 +174,8 @@ struct MessageDetail: Codable, Identifiable {
     let id: Int
     var projectId: Int?
     var categoryId: Int?
+    var categoryName: String?      // shown as a pill under the title (Problems: the status)
+    var categoryEmoji: String?
     var slug: String?
     var subject: String = ""
     var subjectTr: String?
@@ -223,7 +227,36 @@ struct MessageResponse: Codable {
     var total: Int?
     var head: Int?
     var tail: Int?
+    /// Whether the viewer follows this topic (notified of new comments). Absent when
+    /// signed out; the web then hides its Follow button.
+    var following: FlexFlag?
     var isCollapsed: Bool { (collapsed ?? 0) != 0 }
+}
+
+/// A 0/1 flag the server may send as a number, a bool or a string. Never fails the
+/// decode of the payload around it.
+struct FlexFlag: Codable, Hashable {
+    var on: Bool
+    init(_ on: Bool) { self.on = on }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let b = try? c.decode(Bool.self) { on = b }
+        else if let i = try? c.decode(Int.self) { on = i != 0 }
+        else if let s = try? c.decode(String.self) { on = s == "1" || s == "true" }
+        else { on = false }
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(on ? 1 : 0)
+    }
+}
+
+/// `message_set_status` reply: the topic's new status category.
+struct StatusResult: Codable {
+    var ok: Bool?
+    var categoryId: Int?
+    var categoryName: String?
+    var categoryEmoji: String?
 }
 
 // MARK: - Auth / envelope
@@ -282,11 +315,19 @@ struct SubjectCheck: Codable {
     var isGood: Bool { (verdict ?? "good") == "good" }
 }
 
-struct PreAnswer: Codable {
-    var ok: Bool?
+/// `pre_answer`: the web shows Derek's answer from `html` when it's there (dcamp.js
+/// preAnswerThenPost); the app read only `answer`/`has_answer`, so it never offered one.
+struct PreAnswer: Decodable {
     var answer: String?        // HTML answer from Derek, if any
-    var hasAnswer: Int?
-    var has: Bool { (hasAnswer ?? 0) != 0 || (answer?.isEmpty == false) }
+    var has: Bool { answer?.isEmpty == false }
+
+    private enum CodingKeys: String, CodingKey { case html, answer }
+    init(answer: String? = nil) { self.answer = answer }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let html = try? c.decodeIfPresent(String.self, forKey: .html)
+        answer = html?.isEmpty == false ? html : (try? c.decodeIfPresent(String.self, forKey: .answer)) ?? nil
+    }
 }
 
 struct OfftopicSuggest: Decodable {
@@ -613,18 +654,35 @@ struct DMThread: Codable {
     var maxId: Int?
 }
 
-struct Recipient: Codable, Identifiable {
-    let id: Int
+/// A `ping_recipients` row. A Decent owner who isn't in dcamp yet comes with no
+/// person id (the web tests `r.id` for truthiness and resolves them with `dm_resolve`);
+/// a required id failed the whole list, so searching for such a name showed nothing.
+struct Recipient: Decodable, Identifiable {
+    var personId: Int?
     var name: String = ""
     var email: String?
     var avatarColor: String?
     var avatarImg: String?
     var initials: String?
+    var id: String { personId.map { "p\($0)" } ?? "e\(email ?? name)" }
     /// A display-only Person so recipient rows can show the same Avatar as everywhere else.
-    var person: Person { Person(id: id, name: name, avatarColor: avatarColor, avatarImg: avatarImg, initials: initials) }
+    var person: Person { Person(id: personId ?? 0, name: name, avatarColor: avatarColor, avatarImg: avatarImg, initials: initials) }
+
+    private enum CodingKeys: String, CodingKey { case id, name, email, avatarColor, avatarImg, initials }
+    init(personId: Int?, name: String, email: String? = nil) { self.personId = personId; self.name = name; self.email = email }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let n = (try? c.decodeIfPresent(Int.self, forKey: .id)) ?? (try? c.decodeIfPresent(String.self, forKey: .id)).flatMap { Int($0 ?? "") }
+        personId = (n ?? 0) > 0 ? n : nil
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        email = try? c.decodeIfPresent(String.self, forKey: .email)
+        avatarColor = try? c.decodeIfPresent(String.self, forKey: .avatarColor)
+        avatarImg = try? c.decodeIfPresent(String.self, forKey: .avatarImg)
+        initials = try? c.decodeIfPresent(String.self, forKey: .initials)
+    }
 }
 
-struct RecipientsResult: Codable {
+struct RecipientsResult: Decodable {
     var ok: Bool?
     var recipients: [Recipient] = []
 }
@@ -672,23 +730,106 @@ struct SearchResponse: Codable {
 
 // MARK: - Person profile
 
+/// One of a person's topics, comments or chat lines (`person_card`, `person_activity`).
+/// `*_tr` is the server's cached translation into the viewer's language ("" when none).
 struct CardMessage: Codable, Identifiable {
     let id: Int
     var subject: String?
+    var subjectTr: String?
     var messageSubject: String?
+    var messageSubjectTr: String?
     var messageId: Int?
     var body: String?
+    var bodyTr: String?
     var createdAt: Int?
 }
 
-struct PersonCard: Codable {
-    var ok: Bool?
+/// A person's card (dcamp.js showPersonCard). Everything but `person` is optional
+/// and read leniently: the admin-only fields and flags must never lose the card.
+struct PersonCard: Decodable {
     var person: Person
     var city: String?
     var countryCode: String?
-    var muted: Int?
-    var moderated: Int?
+    var muted = false
     var messages: [CardMessage] = []
     var comments: [CardMessage] = []
     var chat: [CardMessage] = []
+
+    private enum CodingKeys: String, CodingKey {
+        case person, city, countryCode, muted, messages, comments, chat
+    }
+    init(person: Person) { self.person = person }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        person = try c.decode(Person.self, forKey: .person)
+        city = try? c.decodeIfPresent(String.self, forKey: .city)
+        countryCode = try? c.decodeIfPresent(String.self, forKey: .countryCode)
+        muted = (try? c.decodeIfPresent(FlexFlag.self, forKey: .muted))??.on ?? false
+        messages = (try? c.decodeIfPresent([CardMessage].self, forKey: .messages)) ?? []
+        comments = (try? c.decodeIfPresent([CardMessage].self, forKey: .comments)) ?? []
+        chat = (try? c.decodeIfPresent([CardMessage].self, forKey: .chat)) ?? []
+    }
+}
+
+/// `person_activity`: the same three lists, longer (the card's "See all activity").
+struct PersonActivity: Decodable {
+    var messages: [CardMessage] = []
+    var comments: [CardMessage] = []
+    var chat: [CardMessage] = []
+    private enum CodingKeys: String, CodingKey { case messages, comments, chat }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        messages = (try? c.decodeIfPresent([CardMessage].self, forKey: .messages)) ?? []
+        comments = (try? c.decodeIfPresent([CardMessage].self, forKey: .comments)) ?? []
+        chat = (try? c.decodeIfPresent([CardMessage].self, forKey: .chat)) ?? []
+    }
+}
+
+/// `member_shots`: their most recent publicly shared espressos (dcamp.js fillMemberShots).
+struct MemberShots: Decodable {
+    var shots: [MemberShot] = []
+    private enum CodingKeys: String, CodingKey { case shots }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        shots = ((try? c.decodeIfPresent([Lenient<MemberShot>].self, forKey: .shots)) ?? []).compactMap(\.value)
+    }
+}
+struct MemberShot: Decodable, Identifiable {
+    var url: String?
+    var profile: String?
+    var roaster: String?
+    var bean: String?
+    var ts: Int?
+    var preview: String?            // base64: 40 points × 4 channels of little-endian int16
+    var id: String { (url ?? "") + "|\(ts ?? 0)" }
+    /// "Roaster · Bean", or one name when they're the same (like the web).
+    var beanText: String {
+        let parts = [roaster, bean].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.count == 2 && parts[0] == parts[1] ? parts[0] : parts.joined(separator: " · ")
+    }
+}
+
+/// `member_cocktails`: their most recently made cocktails on Decent Cocktails.
+struct MemberCocktails: Decodable {
+    var cocktails: [MemberCocktail] = []
+    var moreUrl: String?
+    private enum CodingKeys: String, CodingKey { case cocktails, moreUrl }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cocktails = ((try? c.decodeIfPresent([Lenient<MemberCocktail>].self, forKey: .cocktails)) ?? []).compactMap(\.value)
+        moreUrl = try? c.decodeIfPresent(String.self, forKey: .moreUrl)
+    }
+}
+struct MemberCocktail: Decodable, Identifiable {
+    var url: String?
+    var img: String?
+    var name: String?
+    var ts: Int?
+    var id: String { (url ?? "") + "|\(ts ?? 0)" }
+}
+
+/// One list element that may not decode: it becomes nil instead of failing the list.
+struct Lenient<T: Decodable>: Decodable {
+    var value: T?
+    init(from decoder: Decoder) throws { value = try? T(from: decoder) }
 }

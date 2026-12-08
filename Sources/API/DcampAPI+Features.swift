@@ -147,10 +147,13 @@ extension DcampAPI {
         let r: R? = try? await call("person_mutes")
         return r?.people ?? r?.mutes ?? []
     }
-    func personMute(id: Int) async { _ = try? await rawData("person_mute", ["id": String(id)]) }
-    func personUnmute(id: Int) async { _ = try? await rawData("person_unmute", ["id": String(id)]) }
-    func reportPerson(id: Int, reason: String, url: String) async {
-        _ = try? await rawData("report_person", ["id": String(id), "reason": reason, "url": url])
+    func personActivity(id: Int) async throws -> PersonActivity { try await call("person_activity", ["id": String(id)]) }
+    func memberShots(id: Int) async throws -> MemberShots { try await call("member_shots", ["id": String(id)]) }
+    func memberCocktails(id: Int) async throws -> MemberCocktails { try await call("member_cocktails", ["id": String(id)]) }
+    func personMute(id: Int) async throws { _ = try await rawData("person_mute", ["id": String(id)]) }
+    func personUnmute(id: Int) async throws { _ = try await rawData("person_unmute", ["id": String(id)]) }
+    func reportPerson(id: Int, reason: String, url: String) async throws {
+        _ = try await rawData("report_person", ["id": String(id), "reason": reason, "url": url])
     }
 
     // MARK: - Reactions
@@ -166,32 +169,54 @@ extension DcampAPI {
     func messageUpdate(id: Int, categoryID: Int, subject: String, bodyHTML: String) async throws {
         _ = try await rawData("message_update", ["id": String(id), "category_id": String(categoryID), "subject": subject, "body": bodyHTML])
     }
-    func messageSetStatus(id: Int, status: String) async {
-        _ = try? await rawData("message_set_status", ["id": String(id), "status": status])
+    /// Problems status: unsolved / solved / notaproblem (shown as Closed).
+    func messageSetStatus(id: Int, status: String) async throws -> StatusResult {
+        try await call("message_set_status", ["id": String(id), "status": status])
     }
-    func messageStatus(id: Int, status: String) async {   // status=deleted to soft-delete
-        _ = try? await rawData("message_status", ["id": String(id), "status": status])
+    /// Follow / unfollow a topic (notifications for its new comments). Returns the new state.
+    func threadFollow(id: Int, follow: Bool) async throws -> Bool {
+        struct R: Codable { var following: FlexFlag? }
+        let r: R = try await call("thread_follow", ["id": String(id), "follow": follow ? "1" : "0"])
+        // Don't assume it did what was asked: report a reply we can't read as a failure.
+        guard let f = r.following else { throw APIError(message: "Couldn’t read the reply from the server.", code: "decode") }
+        return f.on
     }
-    func messagePin(id: Int, pinned: Bool) async {
-        _ = try? await rawData("message_pin", ["id": String(id), "pinned": pinned ? "1" : "0"])
+    func messageStatus(id: Int, status: String) async throws {   // status=deleted to soft-delete
+        _ = try await rawData("message_status", ["id": String(id), "status": status])
+    }
+    func messagePin(id: Int, pinned: Bool) async throws {
+        _ = try await rawData("message_pin", ["id": String(id), "pinned": pinned ? "1" : "0"])
     }
     func commentUpdate(id: Int, bodyHTML: String) async throws {
         _ = try await rawData("comment_update", ["id": String(id), "body": bodyHTML])
     }
-    func commentDelete(id: Int) async { _ = try? await rawData("comment_delete", ["id": String(id)]) }
+    func commentDelete(id: Int) async throws { _ = try await rawData("comment_delete", ["id": String(id)]) }
     func chatUpdate(id: Int, bodyHTML: String) async throws {
         _ = try await rawData("chat_update", ["id": String(id), "body": bodyHTML])
     }
-    func chatDelete(id: Int) async { _ = try? await rawData("chat_delete", ["id": String(id)]) }
+    func chatDelete(id: Int) async throws { _ = try await rawData("chat_delete", ["id": String(id)]) }
 
     // MARK: - DM participants
 
-    func dmArchive(convoID: Int) async { _ = try? await rawData("dm_archive", ["convo": String(convoID)]) }
-    func dmRemove(convoID: Int, personID: Int) async {
-        _ = try? await rawData("dm_remove", ["convo": String(convoID), "person": String(personID)])
+    func dmArchive(convoID: Int) async throws { _ = try await rawData("dm_archive", ["convo": String(convoID)]) }
+    func dmRemove(convoID: Int, personID: Int) async throws {
+        _ = try await rawData("dm_remove", ["convo": String(convoID), "person": String(personID)])
     }
-    func dmInvite(convoID: Int, participantIDs: [Int], days: Int) async {
-        _ = try? await rawData("dm_invite", ["convo": String(convoID),
+    /// A Decent owner who isn't in dcamp yet (a recipient with no id): find or create
+    /// their dcamp person, as the web does before adding them (dcamp.js `dm_resolve`).
+    func dmResolve(email: String, name: String) async throws -> Int {
+        struct R: Decodable { var id: Int? }
+        let r: R = try await call("dm_resolve", ["email": email, "name": name])
+        guard let id = r.id, id > 0 else { throw APIError(message: "Couldn’t add \(name.isEmpty ? email : name).", code: nil) }
+        return id
+    }
+    /// A recipient's person id, resolving an owner not yet in dcamp.
+    func personID(for r: Recipient) async throws -> Int {
+        if let id = r.personId { return id }
+        return try await dmResolve(email: r.email ?? "", name: r.name)
+    }
+    func dmInvite(convoID: Int, participantIDs: [Int], days: Int) async throws {
+        _ = try await rawData("dm_invite", ["convo": String(convoID),
                                              "participants": participantIDs.map(String.init).joined(separator: ","),
                                              "days": String(days)])
     }
@@ -214,11 +239,6 @@ extension DcampAPI {
     func projectJoin(id: Int) async { _ = try? await rawData("project_join", ["id": String(id)]) }
     func projectLeave(id: Int) async { _ = try? await rawData("project_leave", ["id": String(id)]) }
 
-    func personActivity(id: Int) async -> [CardMessage] {
-        struct R: Codable { var items: [CardMessage]?; var activity: [CardMessage]? }
-        let r: R? = try? await call("person_activity", ["id": String(id)])
-        return r?.items ?? r?.activity ?? []
-    }
 
     // MARK: - Mark all read (home card unread-count menu)
     //

@@ -30,6 +30,8 @@ struct MainView: View {
     @State private var rootPresenter = RootPresenter()   // sheets of pushed screens on the Mac (gotcha 15)
 
     var body: some View {
+        VStack(spacing: 0) {
+        AccountBanners()
         HStack(spacing: 0) {
             if hSize == .regular && summaryPin.visible {
                 Group {
@@ -39,6 +41,7 @@ struct MainView: View {
                 Divider()
             }
             stack
+        }
         }
         .tint(Color.dcAccent)
         .overlay(alignment: .top) {
@@ -84,6 +87,9 @@ struct MainView: View {
         .task { await startLive() }
         .onChange(of: router.threadID) { _, id in if let id { path.append(.thread(id)); router.threadID = nil } }
         .onChange(of: router.dmID) { _, id in if let id { path.append(.dm(id)); router.dmID = nil } }
+        .onChange(of: router.commentTarget) { _, t in
+            if let t { path.append(.comment(t.messageID, t.commentID)); router.commentTarget = nil }
+        }
         .onChange(of: router.chatLine) { _, line in
             guard let line else { return }
             path.append(line > 0 ? .chatAt(line) : .chat); router.chatLine = nil
@@ -212,6 +218,9 @@ struct MainView: View {
             if session.lang != "en" { await strings.load() }
             let screen = ProcessInfo.processInfo.environment["DCAMP_BOOKMARKS_SCREEN"]
             if screen == "thread" { path = [.thread(100)] }
+            else if screen == "person" { router.personID = -6 }
+            else if screen == "dm-people" { path = [.dm(21)] }
+            else if screen == "dm-derek" { path = [.dm(22)] }
             else if screen == "anchored-navigation" {
                 router.threadSiblings = [100, 101]
                 path = [.comment(100, 12)]

@@ -6,6 +6,7 @@ struct PersonCardView: View {
     let personID: Int
 
     @Environment(Router.self) private var router
+    @Environment(SessionStore.self) private var session
     @Environment(\.dismiss) private var dismiss
     @State private var card: PersonCard?
     @State private var loading = false
@@ -17,22 +18,37 @@ struct PersonCardView: View {
                 if let card {
                     List {
                         Section { header(card) }
-                        Section { actionButtons(card) }
-                        if !card.messages.isEmpty {
-                            Section(T("Threads")) {
-                                ForEach(card.messages) { m in
-                                    Button { open(messageID: m.id) } label: {
-                                        activityRow(m.subject ?? T("Thread"), m.createdAt)
+                        if !isMe(card) { Section { actionButtons(card) } }
+                        let rows = PersonActivityRow.rows(card.messages, card.comments, card.chat)
+                        if !rows.isEmpty {
+                            Section(T("Recent activity")) {
+                                ForEach(rows.prefix(5)) { r in
+                                    Button { open(r) } label: { PersonActivityRowView(row: r) }
+                                        .buttonStyle(.plain).accessibilityIdentifier("person-activity-row")
+                                }
+                                if rows.count > 5 {
+                                    NavigationLink(T("See all activity")) {
+                                        PersonActivityView(person: card.person) { open($0) }
                                     }
                                 }
                             }
                         }
-                        if !card.comments.isEmpty {
-                            Section(T("Comments")) {
-                                ForEach(card.comments) { c in
-                                    Button { open(messageID: c.messageId ?? c.id) } label: {
-                                        activityRow(c.messageSubject ?? PlainText.strip(c.body ?? T("Comment")), c.createdAt)
-                                    }
+                        if !shots.isEmpty {
+                            Section(T("Recent espressos")) {
+                                ForEach(shots) { shot in
+                                    Button { openWeb(shot.url) } label: { ShotRow(shot: shot) }
+                                        .buttonStyle(.plain).accessibilityIdentifier("person-shot")
+                                }
+                            }
+                        }
+                        if !cocktails.isEmpty {
+                            Section(T("Recent cocktails")) {
+                                ForEach(cocktails) { c in
+                                    Button { openWeb(c.url) } label: { CocktailRow(cocktail: c) }
+                                        .buttonStyle(.plain).accessibilityIdentifier("person-cocktail")
+                                }
+                                if let more = cocktailsMore {
+                                    Button(T("More") + " →") { openWeb(more) }
                                 }
                             }
                         }
@@ -43,6 +59,19 @@ struct PersonCardView: View {
                     ContentUnavailableView(T("Couldn’t load profile"), systemImage: "person.slash")
                 }
             }
+            .overlay(alignment: .bottom) {
+                if let notice {
+                    Text(notice).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
+                        .foregroundStyle(Color.dcInk).padding(12)
+                        .background(Color.dcPanel, in: Capsule()).shadow(radius: 4).padding(12)
+                        .accessibilityIdentifier("person-notice")
+                }
+            }
+            .task(id: notice) {
+                guard notice != nil else { return }
+                do { try await Task.sleep(for: .seconds(3)); notice = nil } catch {}
+            }
+            .errorAlert(actionErrorTitle, message: $actionError)
             .navigationTitle(card?.person.name ?? T("Profile"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(T("Done")) { dismiss() } } }
@@ -53,68 +82,172 @@ struct PersonCardView: View {
     @State private var muted = false
     @State private var reporting = false
     @State private var reportReason = ""
+    @State private var busy = false
+    @State private var notice: String?
+    @State private var actionError: String?
+    @State private var actionErrorTitle = ""
+    @State private var opening = false
+    @State private var shots: [MemberShot] = []
+    @State private var cocktails: [MemberCocktail] = []
+    @State private var cocktailsMore: String?
+    @Environment(\.openURL) private var openURL
+
+    /// Your own card offers no Message / Mute / Report, like the web.
+    private func isMe(_ card: PersonCard) -> Bool { session.me?.id == card.person.id }
 
     @ViewBuilder private func actionButtons(_ card: PersonCard) -> some View {
-        Button {
-            Task {
-                if let convo = try? await api.dmDirect(personID: card.person.id) {
-                    dismiss(); router.dmID = convo
+        do {
+            // Read-only members can't start a DM (the web hides the button too).
+            if session.canPost {
+                Button {
+                    opening = true
+                    Task {
+                        defer { opening = false }
+                        do { let convo = try await api.dmDirect(personID: card.person.id); dismiss(); router.dmID = convo }
+                        catch { fail(T("Couldn’t open the conversation"), error) }
+                    }
+                } label: {
+                    let first = card.person.name.split(separator: " ").first.map(String.init) ?? card.person.name
+                    Label(T("Direct message") + " " + first, systemImage: "envelope")
                 }
+                .disabled(opening)   // one tap, one conversation
             }
-        } label: { Label(T("Message"), systemImage: "envelope") }
 
-        Button {
-            Task {
-                if muted { await api.personUnmute(id: card.person.id) } else { await api.personMute(id: card.person.id) }
-                muted.toggle()
+            Button { toggleMute(card) } label: {
+                Label(muted ? T("Unmute") : T("Mute"), systemImage: muted ? "speaker.wave.2" : "speaker.slash")
             }
-        } label: { Label(muted ? T("Unmute") : T("Mute"), systemImage: muted ? "speaker.wave.2" : "speaker.slash") }
+            .disabled(busy)
 
-        Button(role: .destructive) { reporting = true } label: { Label(T("Report"), systemImage: "flag") }
-            .alert(T("Report {name}?").replacingOccurrences(of: "{name}", with: card.person.name), isPresented: $reporting) {
-                TextField(T("Reason"), text: $reportReason)
-                Button(T("Report"), role: .destructive) {
-                    Task { await api.reportPerson(id: card.person.id, reason: reportReason, url: "app://person/\(card.person.id)"); reportReason = "" }
+            Button(role: .destructive) { reporting = true } label: { Label(T("Report"), systemImage: "flag") }
+                .alert(T("Report this person"), isPresented: $reporting) {
+                    TextField(T("Why are you reporting this person?"), text: $reportReason)
+                    Button(T("Submit report"), role: .destructive) { report(card) }
+                        .disabled(reportReason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button(T("Cancel"), role: .cancel) { reportReason = "" }
+                } message: {
+                    Text(T("Please explain why you would like to report this person, and why you think they have been posting inappropriately. Your report is sent to the moderators."))
                 }
-                Button(T("Cancel"), role: .cancel) { reportReason = "" }
-            } message: { Text(T("This alerts the moderators.")) }
+
+        }
     }
 
+    /// Show a failed action, or sign out if the login has expired (like ShareToDMView).
+    private func fail(_ title: String, _ error: Error) {
+        if let e = error as? DcampAPI.APIError, e.isAuthLost { Task { await session.authLost() }; return }
+        actionErrorTitle = title
+        actionError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription
+    }
+
+    private func toggleMute(_ card: PersonCard) {
+        let want = !muted
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                if want { try await api.personMute(id: card.person.id) } else { try await api.personUnmute(id: card.person.id) }
+                muted = want
+                notice = want ? T("Muted. Their posts and messages are now hidden from you.") : T("Unmuted.")
+            } catch { fail(want ? T("Couldn’t mute") : T("Couldn’t unmute"), error) }
+        }
+    }
+
+    private func report(_ card: PersonCard) {
+        let reason = reportReason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reason.isEmpty else { return }
+        Task {
+            do {
+                // The web sends the page you were on; the app has none, so send this
+                // person's web profile page (dcamp.js tokenToPath: /dcamp/p/<id>).
+                try await api.reportPerson(id: card.person.id, reason: reason,
+                                           url: AppConfig.assetBase + "/dcamp/p/\(card.person.id)")
+                reportReason = ""
+                notice = T("Thank you. Your report has been sent to the moderators.")
+            } catch {
+                // The report dialog may still be closing; an alert shown during that is lost.
+                try? await Task.sleep(for: .milliseconds(500))
+                fail(T("Couldn’t send the report"), error)
+            }
+        }
+    }
+
+    /// Like the web's card head: avatar, badges, name, staff line, about, an id line
+    /// ("This is you" · dcamp id · your decent user id) and where they are. The
+    /// web's admin-only extras (email, decent id, Moderate) are left out, like the
+    /// rest of Adminland.
     private func header(_ card: PersonCard) -> some View {
-        HStack(spacing: 14) {
-            Avatar(person: card.person, size: 64)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(card.person.name).font(.title3.bold())
-                if let m = card.person.machine, !m.isEmpty {
-                    Label(m, systemImage: "cup.and.saucer").font(.caption).foregroundStyle(.secondary)
+        let p = card.person
+        return HStack(alignment: .top, spacing: 14) {
+            Avatar(person: p, size: 64)
+            VStack(alignment: .leading, spacing: 5) {
+                if p.decent || (p.machine?.isEmpty == false) || p.member {
+                    FlowLayout(hSpacing: 6, vSpacing: 4) {
+                        DecentBadge(person: p)
+                        if p.machine?.isEmpty == false { MachineBadge(person: p) }
+                        else if p.member {
+                            Label(T("owner"), systemImage: "mug.fill")
+                                .dcFont(size: 11, weight: .bold).foregroundStyle(Color.dcAccentInk)
+                                .padding(.horizontal, 7).padding(.vertical, 1)
+                                .background(Color.dcAccent.opacity(0.12), in: Capsule())
+                        }
+                    }
                 }
-                if let city = card.city, !city.isEmpty {
-                    Label(city, systemImage: "mappin.and.ellipse").font(.caption).foregroundStyle(.secondary)
-                }
-                if let about = card.person.about, !about.isEmpty {
+                Text(p.name).font(.title3.bold())
+                if p.decent { Text(T("Decent Espresso staff")).font(.caption).foregroundStyle(.secondary) }
+                if let about = p.about, !about.isEmpty {
                     Text(about).font(.footnote).foregroundStyle(.secondary)
                 }
+                Text(idLine(card)).font(.caption2).foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("person-ids")
+                if let place = Self.place(city: card.city, countryCode: card.countryCode) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Image(systemName: "mappin.and.ellipse")
+                        Text(place)
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                }
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 6)
     }
 
-    private func activityRow(_ title: String, _ epoch: Int?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.subheadline).lineLimit(1).foregroundStyle(.primary)
-            Text(RelativeTime.string(epoch)).font(.caption2).foregroundStyle(.secondary)
-        }
+    private func idLine(_ card: PersonCard) -> String {
+        var parts: [String] = []
+        if isMe(card) { parts.append(T("This is you")) }
+        parts.append(T("dcamp id") + " \(card.person.id)")
+        if isMe(card), let u = session.myUserID { parts.append(T("decent user id") + " " + u) }
+        return parts.joined(separator: " · ")
     }
 
-    private func open(messageID: Int) {
+    /// "City, Country", the country by name in the viewer's language.
+    static func place(city: String?, countryCode: String?) -> String? {
+        let code = countryCode?.trimmingCharacters(in: .whitespaces) ?? ""
+        let country = code.isEmpty ? nil : (Locale.current.localizedString(forRegionCode: code) ?? code)
+        let parts = [city, country].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    private func open(_ row: PersonActivityRow) {
         dismiss()
-        router.threadID = messageID
+        router.open(route: row.route)
+    }
+
+    private func openWeb(_ url: String?) {
+        guard let url, let u = URL(string: url) else { return }
+        openURL(u)
     }
 
     private func load() async {
         loading = true; defer { loading = false }
         card = try? await api.personCard(id: personID)
-        muted = (card?.muted ?? 0) != 0
+        muted = card?.muted ?? false
+        // Like the web: the card shows at once; shots and cocktails fill in after.
+        async let s = try? api.memberShots(id: personID)
+        async let c = try? api.memberCocktails(id: personID)
+        shots = await s?.shots ?? []
+        let ck = await c
+        cocktails = ck?.cocktails ?? []
+        cocktailsMore = ck?.moreUrl
     }
 }

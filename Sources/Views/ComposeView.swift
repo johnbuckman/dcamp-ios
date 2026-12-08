@@ -111,6 +111,10 @@ struct ComposeView: View {
             .onDisappear { if !posted { Task { await model.saveDraft() } } }
             .task {
                 if case .editThread(let m) = mode, subject.isEmpty { subject = m.displaySubject; categoryID = m.categoryId ?? 0 }
+                // A new Problems topic starts as Unsolved, like the web (dcamp.js defCat);
+                // other boards start with no category.
+                if case .newThread = mode, categoryID == 0,
+                   let unsolved = boardCategories.first(where: { $0.name == "Unsolved" }) { categoryID = unsolved.id }
                 // Wait for the editor, preload existing content for edit modes, focus.
                 for _ in 0..<30 { if model.ready { break }; try? await Task.sleep(nanoseconds: 120_000_000) }
                 model.draftKey = draftKey

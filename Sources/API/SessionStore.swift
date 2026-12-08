@@ -16,6 +16,13 @@ final class SessionStore {
     var canPost = false
     var isAdmin = false
     var bcLinked = false
+    /// Notices from bootstrap, shown above every page like the web's banners.
+    var statusBanner: String?
+    var bcLinkExpired = false
+    var bcLinkNoAccess = false           // bc_link_error "no_access": that Basecamp can't open Decent's
+    var bcBannerDismissed = false        // "Not now", for this launch (the web: per browser session)
+    var reopened = false
+    var myUserID: String?                // your decentespresso.com user id (bootstrap my_userid)
     var showRegions = false
     var showRoasters = false
     var offtopicOn = false
@@ -54,8 +61,13 @@ final class SessionStore {
         if BookmarkFixture.enabled {
             me = BookmarkFixture.author
             boards = [Board(id: 1, name: "General Forum")]
-            canPost = false
+            canPost = ProcessInfo.processInfo.environment["DCAMP_BOOKMARKS_CANPOST"] != nil   // shows the composers / DM actions
             lang = ProcessInfo.processInfo.environment["DCAMP_BOOKMARKS_LANG"] ?? "en"
+            if ProcessInfo.processInfo.environment["DCAMP_BOOKMARKS_BANNERS"] == "1" {   // AccountBannersUITests
+                statusBanner = "Fixture status: maintenance tonight."
+                bcLinkExpired = true
+                reopened = true
+            }
             phase = .loggedIn
             return
         }
@@ -189,6 +201,11 @@ final class SessionStore {
             canPost = b.canPostBool
             isAdmin = b.admin
             bcLinked = b.bcLinkedBool
+            statusBanner = (b.status?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            bcLinkExpired = b.bcLinkExpired?.on ?? false
+            bcLinkNoAccess = b.bcLinkError == "no_access"
+            if b.reopened?.on == true { reopened = true }
+            myUserID = (b.myUserid?.isEmpty == false) ? b.myUserid : nil
             showRegions = (b.showRegions ?? 0) != 0
             showRoasters = (b.showRoasters ?? 0) != 0
             offtopicOn = b.offtopicEnabled

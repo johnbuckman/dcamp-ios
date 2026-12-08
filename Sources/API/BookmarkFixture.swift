@@ -7,6 +7,17 @@ enum BookmarkFixture {
     static var enabled: Bool { ProcessInfo.processInfo.environment["DCAMP_BOOKMARKS_TEST"] != nil }
     static var mode: String { ProcessInfo.processInfo.environment["DCAMP_BOOKMARKS_TEST"] ?? "" }
     static let author = Person(id: -5, name: "Test member", initials: "TM")
+    /// A shot preview blob: pressure rising to 9 bar, flow to 2 ml/s, weight to 36 g.
+    static var shotPreview: String {
+        var d = Data()
+        for (ch, top) in [(100.0, 9.0), (100.0, 2.0), (10.0, 36.0), (10.0, 93.0)] {
+            for i in 0..<40 {
+                let v = Int16(ch * top * Double(i) / 39)
+                withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) }
+            }
+        }
+        return d.base64EncodedString()
+    }
 
     static func item(messageID: Int = 100, commentID: Int = 0) -> BookmarkItem {
         BookmarkItem(messageId: messageID, commentId: commentID, createdAt: 1_793_563_200,
@@ -20,6 +31,13 @@ enum BookmarkFixture {
 actor BookmarkFixtureServer {
     static let shared = BookmarkFixtureServer()
     private var items: [BookmarkItem]
+    /// DM people-picker tests: 21 is a 1:1 with another member, 22 a Derek DM.
+    private var dmMembers: [Int: [Person]] = [
+        21: [BookmarkFixture.author, Person(id: -6, name: "Other member", initials: "OM")],
+        22: [BookmarkFixture.author, Person(id: -10, name: "Derek", initials: "D", isBot: 1)],
+    ]
+    /// The last dm_invite's `days` (the picker's "see N days" field).
+    private(set) var lastInviteDays: String?
 
     init() {
         items = BookmarkFixture.mode == "empty" ? [] : [BookmarkFixture.item(), BookmarkFixture.item(commentID: 12)] +
@@ -74,6 +92,39 @@ actor BookmarkFixtureServer {
             guard params["days"] == "2" else { return Data(#"{"ok":true,"cached":false}"#.utf8) }
             let asOf = Int(Date().timeIntervalSince1970) - 3 * 3600
             return Data(#"{"ok":true,"cached":true,"days":2,"as_of":\#(asOf),"summary":"<p>Fixture summary of the last two days.</p>"}"#.utf8)
+        case "dm_thread" where Int(params["id"] ?? "") ?? 0 >= 21:
+            let convo = Int(params["id"] ?? "") ?? 21
+            let msg = DMMessage(id: 1, body: "<p>Hello there</p>", createdAt: 1_790_000_000, mine: 0,
+                                sender: dmMembers[convo]?.last)
+            return try encoder.encode(DMThread(ok: true, id: convo, members: dmMembers[convo] ?? [], messages: [msg], hasMore: 0, maxId: 1))
+        case "ping_recipients":
+            // Ann is in dcamp; Ben is a Decent owner who isn't yet (no id: dm_resolve).
+            return Data(##"{"ok":true,"recipients":[{"id":9011,"name":"Ann Owner","email":"ann@example.com"},{"name":"Ben Owner","email":"ben@example.com"}]}"##.utf8)
+        case "dm_resolve":
+            return Data(##"{"ok":true,"id":9012}"##.utf8)
+        case "dm_invite":
+            let convo = Int(params["convo"] ?? "") ?? 0
+            let names = [9011: "Ann Owner", 9012: "Ben Owner"]
+            for id in (params["participants"] ?? "").split(separator: ",").compactMap({ Int($0) }) {
+                dmMembers[convo, default: []].append(Person(id: id, name: names[id] ?? "Someone"))
+            }
+            lastInviteDays = params["days"]
+            return Data(##"{"ok":true}"##.utf8)
+        case "dm_remove":
+            let convo = Int(params["convo"] ?? "") ?? 0, person = Int(params["person"] ?? "") ?? 0
+            dmMembers[convo]?.removeAll { $0.id == person }
+            return Data(##"{"ok":true}"##.utf8)
+        case "person_card":
+            // Another member with posts, comments and chat (7 in all: "See all" shows).
+            let now = Int(Date().timeIntervalSince1970)
+            return Data(##"{"ok":true,"person":{"id":-6,"name":"Other member","is_member":1,"machine":"DE1XL","is_decent":1,"about":"Espresso tinkerer."},"city":"Portland","country_code":"US","muted":0,"messages":[{"id":100,"subject":"Bookmark test thread","created_at":\##(now - 600)},{"id":101,"subject":"Older topic","created_at":\##(now - 90000)}],"comments":[{"id":12,"message_id":100,"message_subject":"Bookmark test thread","body":"<p>Try a coarser grind.</p>","created_at":\##(now - 1200)},{"id":13,"message_id":101,"message_subject":"Older topic","body":"<p>Agreed.</p>","created_at":\##(now - 95000)},{"id":14,"message_id":101,"message_subject":"Older topic","body":"<p>One more.</p>","created_at":\##(now - 96000)}],"chat":[{"id":55,"body":"<p>Morning all</p>","created_at":\##(now - 300)},{"id":56,"body":"<p>Coffee time</p>","created_at":\##(now - 200000)}]}"##.utf8)
+        case "person_activity":
+            let now = Int(Date().timeIntervalSince1970)
+            return Data(##"{"ok":true,"messages":[{"id":100,"subject":"Bookmark test thread","created_at":\##(now - 600)}],"comments":[],"chat":[{"id":57,"body":"<p>Only on See all</p>","created_at":\##(now - 400000)}]}"##.utf8)
+        case "member_shots":
+            return Data(##"{"ok":true,"shots":[{"url":"https://example.com/shot/1","profile":"Blooming espresso","roaster":"Prodigal","bean":"Gesha","ts":\##(Int(Date().timeIntervalSince1970) - 7200),"preview":"\##(BookmarkFixture.shotPreview)"}]}"##.utf8)
+        case "member_cocktails":
+            return Data(##"{"ok":true,"cocktails":[{"url":"https://example.com/c/1","name":"Espresso martini","ts":\##(Int(Date().timeIntervalSince1970) - 86400)}],"more_url":"https://example.com/made"}"##.utf8)
         default:
             throw failure()
         }
