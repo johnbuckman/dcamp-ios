@@ -46,9 +46,9 @@ struct ThreadDetailView: View {
     @State private var bookmarkError: String?
     @State private var bookmarkNotice: String?          // short confirmation bar: bookmark, follow, status
     @State private var following: Bool?          // nil = not offered (signed out / older server)
-    @State private var followBusy = false
+    @State private var followBusy = false       // Follow and Mute change one server row: while either
+    @State private var muteBusy = false         // request runs, both controls wait (see rowBusy)
     @State private var muted: Bool?             // nil = server doesn't report it (older server): no Mute item
-    @State private var muteBusy = false
     @State private var statusBusy = false
     @State private var actionError: String?
     @State private var actionErrorTitle = ""
@@ -340,7 +340,7 @@ struct ThreadDetailView: View {
                 .overlay(Capsule().stroke(on ? Color.dcAccent : Color.dcLine))
         }
         .buttonStyle(.plain)
-        .disabled(followBusy)
+        .disabled(rowBusy)
         .accessibilityHint(on ? T("Stop notifications for new comments on this thread") : T("Get notified of new comments on this thread"))
         .accessibilityIdentifier("thread-follow")
     }
@@ -358,7 +358,7 @@ struct ThreadDetailView: View {
                     Label(isMuted ? T("Unmute thread") : T("Mute thread"),
                           systemImage: isMuted ? "speaker.wave.2" : "speaker.slash")
                 }
-                .disabled(muteBusy)
+                .disabled(rowBusy)
             }
             if session.canPost {
                 Button { quote(m.html, aid: m.author?.id, aname: m.author?.name, src: "#/message/\(currentID)") } label: { Label(T("Quote & reply"), systemImage: "quote.opening") }
@@ -418,8 +418,12 @@ struct ThreadDetailView: View {
         .accessibilityIdentifier("comment-actions-\(c.id)")
     }
 
+    /// A Follow or Mute request is in flight. Their replies each set both states, so letting them
+    /// overlap could paint whichever reply landed last, not what the server applied last.
+    private var rowBusy: Bool { followBusy || muteBusy }
+
     private func toggleMute(_ isMuted: Bool) {
-        guard !muteBusy else { return }
+        guard !rowBusy else { return }
         muteBusy = true
         let id = currentID
         Task {
@@ -560,7 +564,7 @@ struct ThreadDetailView: View {
         actionError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription
     }
     private func toggleFollow() {
-        guard let on = following, !followBusy else { return }
+        guard let on = following, !rowBusy else { return }
         followBusy = true
         let topic = currentID
         Task {

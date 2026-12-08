@@ -33,7 +33,8 @@ final class MuteThreadUITests: XCTestCase {
         let item = app.buttons[label].firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5), "“\(label)” isn't in the ⋯ menu")
         var last = CGRect.null
-        _ = waitUntil(timeout: 5) { let f = item.frame; defer { last = f }; return item.isHittable && f == last }
+        XCTAssertTrue(waitUntil(timeout: 5) { let f = item.frame; defer { last = f }; return item.isHittable && f == last },
+                      "menu kept animating")
         return item
     }
 
@@ -55,8 +56,8 @@ final class MuteThreadUITests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 5) { !isFollowing(app) }, "muting must unfollow at once")
 
         choose("Unmute thread", in: app)
+        openMenu(showing: "Mute thread", in: app)   // the reply landed
         XCTAssertFalse(isFollowing(app), "unmuting doesn't follow")
-        openMenu(showing: "Mute thread", in: app)
     }
 
     func testUnfollowMutesAndFollowUnmutes() {
@@ -66,7 +67,8 @@ final class MuteThreadUITests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 5) { follow.isHittable && isFollowing(app) })
         follow.tap()   // unfollow: the server mutes too
         XCTAssertTrue(waitUntil(timeout: 5) { !isFollowing(app) })
-        choose("Unmute thread", in: app)
+        choose("Unmute thread", in: app)   // the menu shows it muted
+        XCTAssertTrue(waitUntil(timeout: 5) { follow.isHittable && follow.isEnabled }, "Follow never became tappable after the unmute")
         follow.tap()   // follow again: unmutes
         XCTAssertTrue(waitUntil(timeout: 5) { isFollowing(app) })
         openMenu(showing: "Mute thread", in: app)
@@ -81,6 +83,19 @@ final class MuteThreadUITests: XCTestCase {
         alert.buttons.firstMatch.tap()
         XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
         XCTAssertTrue(isFollowing(app), "a failed mute changes nothing")
+        openMenu(showing: "Mute thread", in: app)
+    }
+
+    /// A reply that doesn't say the thread is now muted is a failure, not a silent "Unmuted.".
+    func testReplyWithoutMutedIsAnError() {
+        let app = launch("mute-bad-reply")
+        XCTAssertTrue(app.buttons["thread-follow"].waitForExistence(timeout: 10))
+        choose("Mute thread", in: app)
+        let alert = app.alerts["Couldn’t mute thread"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5), "an unreadable reply must say so")
+        alert.buttons.firstMatch.tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(isFollowing(app), "nothing changed")
         openMenu(showing: "Mute thread", in: app)
     }
 }

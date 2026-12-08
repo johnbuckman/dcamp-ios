@@ -95,6 +95,7 @@ actor BookmarkFixtureServer {
             return try encoder.encode(resp)
         case "thread_mute":
             if BookmarkFixture.mode == "write-error" { throw failure() }
+            if BookmarkFixture.mode == "mute-bad-reply" { return Data(#"{"ok":true}"#.utf8) }   // no `muted`
             guard let mid = Int(params["id"] ?? ""), let m = params["mute"], ["0", "1"].contains(m) else { throw failure() }
             muted[mid] = m == "1"
             if m == "1" { following[mid] = false }
