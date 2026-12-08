@@ -190,6 +190,7 @@ pass with the `SIMCTL_CHILD_` prefix:
 | `DCAMP_SHOT_SCREEN` = `board｜thread｜shortthread｜chat｜dms｜dm｜settings｜notifs｜ipadsummary` (`DCAMP_SHOT_THREAD=<id>` picks the thread, `DCAMP_SHOT_BOARD=<id>` the forum; Blog = 5, Docs = 6) | jump straight to a screen **and skip the push prompt** |
 | `DCAMP_SHOT_QUERY=<q>` (+ `DCAMP_SHOT_MORE=1`) | with `DCAMP_SHOT_SCREEN=search`: pre-fill the search query (sim text input doesn't register); `_MORE` expands the "Show N more results…" tail after 3s |
 | `DCAMP_BOOKMARKS_TEST=populated` + `DCAMP_BOOKMARKS_SCREEN` = `home｜bookmarks｜thread｜anchored-navigation｜dm｜dm-search｜search` | offline fixture (`BookmarkFixture.swift`, DEBUG only): signs in a test member and serves bookmarks, a thread, a 100-message DM (paged 40 at a time) and one DM search hit, with no server; `dm-search` opens that DM at message 5 |
+| `DCAMP_NEW_TEST` = `populated｜empty｜error｜read-error｜late` (with `DCAMP_BOOKMARKS_TEST=populated`; `DCAMP_BOOKMARKS_SCREEN=new` opens the New window) | offline `new_for_you` / `new_for_you_read` (`NewForYouFixture.swift`): 36 topics over two pages with a same-second tie at the page break, forward-only read positions, and opening a topic marks it read. `error` fails the list, `read-error` fails marks, `late` lands a reply on topic 101 just before the first mark (it must stay unread) |
 
 ```bash
 env SIMCTL_CHILD_DCAMP_SMOKE_EMAIL="$TEST_EMAIL" \
@@ -280,6 +281,15 @@ bot replies; coffee-cup app icon.
   (passive tap/pan recognizers on every window + send + becoming active) snaps it back within 1s.
   Timed DM refreshes send `idle=<secs>`; the server skips mark-active / Basecamp ping sync when
   idle > 300 (`dcamp_dm_thread_json`, /d lib/dcamp_app.tcl 1.201).
+- **New for you (#11)**: a "New" pill on home (after Recent activity, red count = `new_for_you`
+  `total_topics`) opens `NewForYouView`, one row per topic with unread posts. The server read
+  state is shared (web/Android) and only moves forward, so a swipe / context-menu "Mark read" is
+  HELD in `NewForYouStore` (hidden, undoable) and sent as `new_for_you_read items=<mid>:<latest_at>`
+  when the window closes, before refresh / Mark all read, or on background. Undo: `UndoResponder`
+  is an invisible first responder owning the store's `UndoManager` — iOS shake-to-undo needs a
+  first responder, and on Mac nothing answers Edit ▸ Undo's `undo:` otherwise. The count is
+  fetched (`limit=1`) on home appear / refresh / window close, never on a timer (~1 s per call).
+  The avatar menu's Mark everything also marks New through a fresh `snapshot`.
 - **Share a link to a DM (v1.27)**: target `DcampShare` (`ShareExtension/`, iOS/iPad only —
   `platformFilter: iOS`, not in the Mac build) puts "dcamp" in Safari/Brave share sheets. It has
   no UI or login: it opens `dcamp-share://dm?url=…&title=…` (scheme in `Resources/Info.plist`)

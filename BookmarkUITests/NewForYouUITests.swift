@@ -1,0 +1,197 @@
+import XCTest
+
+/// The home "New" pill and the New window (johnbuckman/dcamp-ios#11), against the
+/// offline `new_for_you` fixture: 36 topics, newest unread first; topic 101 was
+/// opened before (first unread reply 1036), 300 never was.
+final class NewForYouUITests: XCTestCase {
+    private func launch(screen: String = "home", mode: String = "populated") -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["DCAMP_BOOKMARKS_TEST"] = "populated"
+        app.launchEnvironment["DCAMP_BOOKMARKS_SCREEN"] = screen
+        app.launchEnvironment["DCAMP_NEW_TEST"] = mode
+        app.launch()
+        return app
+    }
+
+    private func screenshot(_ app: XCUIApplication, _ name: String) {
+        let a = XCTAttachment(screenshot: app.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
+    /// Wait until the pill's label is exactly `label` ("New, 36" or "New").
+    private func pill(_ app: XCUIApplication, is label: String, file: StaticString = #filePath, line: UInt = #line) {
+        let pill = app.buttons["new-for-you"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 10), file: file, line: line)
+        let e = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: pill)
+        XCTAssertEqual(XCTWaiter.wait(for: [e], timeout: 8), .completed, "pill says “\(pill.label)”", file: file, line: line)
+    }
+
+    private func row(_ app: XCUIApplication, _ mid: Int) -> XCUIElement { app.buttons["new-row-\(mid)"] }
+
+    func testPillCountsTopicsAndOpensTheWindow() {
+        let app = launch()
+        pill(app, is: "New, 36")
+        screenshot(app, "home pill")
+        app.buttons["new-for-you"].tap()
+        XCTAssertTrue(row(app, 101).waitForExistence(timeout: 8))
+        XCTAssertTrue(row(app, 100).exists)
+        XCTAssertTrue(row(app, 101).frame.minY < row(app, 100).frame.minY, "newest unread first")
+        XCTAssertTrue(row(app, 101).label.contains("6 unread"), row(app, 101).label)
+        screenshot(app, "window")
+    }
+
+    func testCaughtUpAndError() {
+        var app = launch(screen: "new", mode: "empty")
+        XCTAssertTrue(app.staticTexts["You’re all caught up"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["new-mark-all"].exists)
+        app.terminate()
+
+        app = launch(screen: "new", mode: "error")
+        XCTAssertTrue(app.staticTexts["Couldn't load New"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["new-retry"].exists)
+        XCTAssertFalse(app.staticTexts["You’re all caught up"].exists, "a failure is never shown as caught up")
+        screenshot(app, "error")
+    }
+
+    func testLoadMoreAddsTheSecondPage() {
+        let app = launch(screen: "new")
+        XCTAssertTrue(row(app, 101).waitForExistence(timeout: 8))
+        XCTAssertFalse(row(app, 333).exists)
+        let more = app.buttons["new-load-more"]
+        for _ in 0..<8 where !more.isHittable { app.swipeUp() }
+        more.tap()
+        XCTAssertTrue(row(app, 327).waitForExistence(timeout: 8), "the same-second tie after the page break")
+        for _ in 0..<4 where !row(app, 333).exists { app.swipeUp() }
+        XCTAssertTrue(row(app, 333).exists)
+        XCTAssertFalse(more.exists, "no more pages")
+    }
+
+    func testOpeningARowGoesToTheFirstUnreadAndClearsIt() {
+        let app = launch()
+        pill(app, is: "New, 36")
+        app.buttons["new-for-you"].tap()
+        XCTAssertTrue(row(app, 101).waitForExistence(timeout: 8))
+        row(app, 101).tap()
+        // The window closes and the topic opens at reply 1036 (its first unread).
+        let first = app.staticTexts["Reply 1036: saved comment destination."]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertTrue(first.isHittable, "the first unread reply is on screen")
+        screenshot(app, "opened at first unread")
+        app.navigationBars.buttons.firstMatch.tap()
+        pill(app, is: "New, 35")
+    }
+
+    func testSwipeMarksReadAndUndoBringsItBack() {
+        let app = launch()
+        pill(app, is: "New, 36")
+        app.buttons["new-for-you"].tap()
+        let r = row(app, 101)
+        XCTAssertTrue(r.waitForExistence(timeout: 8))
+        r.swipeLeft()
+        let markRead = app.buttons["Mark read"]
+        if markRead.waitForExistence(timeout: 2) { markRead.tap() }
+        XCTAssertTrue(r.waitForNonExistence(timeout: 5))
+
+        // Undo goes down the same responder chain as shake and Edit ▸ Undo.
+        app.buttons["debug-undo"].tap()
+        XCTAssertTrue(r.waitForExistence(timeout: 5), "undo brings the row back")
+
+        // Mark it again and close: the mark is sent and the count drops.
+        r.swipeLeft()
+        if markRead.waitForExistence(timeout: 2) { markRead.tap() }
+        XCTAssertTrue(r.waitForNonExistence(timeout: 5))
+        app.buttons["new-done"].tap()
+        pill(app, is: "New, 35")
+        app.buttons["new-for-you"].tap()
+        XCTAssertTrue(row(app, 100).waitForExistence(timeout: 8))
+        XCTAssertFalse(row(app, 101).exists, "marked read on the server")
+    }
+
+    func testContextMenuMarksRead() {
+        let app = launch(screen: "new")
+        let r = row(app, 300)
+        XCTAssertTrue(r.waitForExistence(timeout: 8))
+        r.press(forDuration: 1.2)
+        let markRead = app.buttons["Mark read"]
+        XCTAssertTrue(markRead.waitForExistence(timeout: 5))
+        markRead.tap()
+        XCTAssertTrue(r.waitForNonExistence(timeout: 5))
+    }
+
+    func testMarkAllReadInTheWindow() {
+        let app = launch()
+        pill(app, is: "New, 36")
+        app.buttons["new-for-you"].tap()
+        XCTAssertTrue(app.buttons["new-mark-all"].waitForExistence(timeout: 8))
+        app.buttons["new-mark-all"].tap()
+        XCTAssertTrue(app.staticTexts["You’re all caught up"].waitForExistence(timeout: 8))
+        app.buttons["new-done"].tap()
+        pill(app, is: "New")
+    }
+
+    func testMarkEverythingFromTheAvatarMenuClearsNew() {
+        let app = launch(mode: "late")
+        pill(app, is: "New, 36")
+        app.buttons["open-account-menu"].tap()
+        let item = app.buttons["Mark all read"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.tap()
+        let message = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "the bell and New")).firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 5), "the confirmation names New")
+        screenshot(app, "mark everything confirmation")
+        let confirm = app.buttons.matching(NSPredicate(format: "label == %@", "Mark all read")).allElementsBoundByIndex.last!
+        confirm.tap()
+        // The reply that landed after the snapshot stays unread.
+        pill(app, is: "New, 1")
+    }
+
+    func testGoingToTheBackgroundSendsHeldMarks() {
+        let app = launch(screen: "new")
+        let r = row(app, 101)
+        XCTAssertTrue(r.waitForExistence(timeout: 8))
+        r.swipeLeft()
+        let markRead = app.buttons["Mark read"]
+        if markRead.waitForExistence(timeout: 2) { markRead.tap() }
+        XCTAssertTrue(app.buttons["debug-undo"].waitForExistence(timeout: 5), "held, so undoable")
+        XCUIDevice.shared.press(.home)
+        sleep(3)
+        app.activate()
+        XCTAssertTrue(app.buttons["new-done"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["debug-undo"].waitForNonExistence(timeout: 5), "sent, so no longer undoable")
+        app.buttons["new-done"].tap()
+        pill(app, is: "New, 35")
+    }
+
+    /// Shake to undo in the real window. The simulator can't be shaken from XCUITest, so
+    /// this runs only when the shell sends the shake signal alongside it:
+    /// `TEST_RUNNER_DCAMP_SHAKE_TEST=1 xcodebuild test …` while looping
+    /// `xcrun simctl spawn <udid> notifyutil -p com.apple.UIKit.SimulatorShake`.
+    func testShakeOffersUndoMarkRead() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["DCAMP_SHAKE_TEST"] != nil, "needs the shell's shake signal")
+        let app = launch(screen: "new")
+        let r = row(app, 101)
+        XCTAssertTrue(r.waitForExistence(timeout: 8))
+        r.swipeLeft()
+        let markRead = app.buttons["Mark read"]
+        if markRead.waitForExistence(timeout: 2) { markRead.tap() }
+        XCTAssertTrue(r.waitForNonExistence(timeout: 5))
+        let prompt = app.alerts["Undo Mark Read"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 40), "the system shake prompt")
+        screenshot(app, "shake prompt")
+        // An alert ignores taps while it animates in: wait for Undo to settle, and make
+        // sure the tap took (the prompt goes away).
+        let undo = prompt.buttons["Undo"]
+        var last = CGRect.null
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let f = undo.frame
+            defer { last = f }
+            return undo.isHittable && f == last
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed, "prompt kept animating")
+        undo.tap()
+        XCTAssertTrue(prompt.waitForNonExistence(timeout: 5), "the tap on Undo was lost")
+        XCTAssertTrue(r.waitForExistence(timeout: 5), "Undo brings the row back")
+    }
+}

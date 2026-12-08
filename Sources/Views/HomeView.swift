@@ -73,6 +73,11 @@ struct ForumsHomeView: View {
     /// "Recent activity" button beside the summary bar (dcamp.js mountRecentActivity).
     var activityUnread = 0
     var openActivity: () -> Void = {}
+    /// Topics with unread posts (`new_for_you` total_topics), how to open the New
+    /// window, and how to re-read the count (on appear, so also on return from a topic).
+    var newCount = 0
+    var openNew: () -> Void = {}
+    var refreshNew: () async -> Void = {}
     @State private var showEmailSummaries = false
     @Environment(SessionStore.self) private var session
     @Environment(UIStrings.self) private var uiStrings
@@ -128,6 +133,22 @@ struct ForumsHomeView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("recent-activity")
+                    // Same pill as Recent activity, its red count first (#11).
+                    Button(action: openNew) {
+                        HStack(spacing: 6) {
+                            if newCount > 0 { UnreadPip(count: newCount, color: .red, fontSize: 11) }
+                            Text(T("New"))
+                        }
+                        .dcFont(size: 14, weight: .semibold).foregroundStyle(Color.dcInk)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Color.dcPanel, in: Capsule())
+                        .overlay(Capsule().stroke(Color.dcLineStrong, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(newCount > 0 ? "\(T("New")), \(newCount)" : T("New"))
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityIdentifier("new-for-you")
                     Button { showEmailSummaries = true } label: {
                         Text(T("Email summaries") + " →").dcFont(size: 14).foregroundStyle(Color.dcMuted)
                             .padding(.vertical, 7)   // the row aligns tops: match the pills' height
@@ -181,7 +202,13 @@ struct ForumsHomeView: View {
             #endif
             dmUnread = await api.dmUnread(); await loadChatStat()
         }
-        .refreshable { dmUnread = await api.dmUnread(); await loadChatStat(); await session.refresh() }
+        .onAppear {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["DCAMP_SHOT_SCREEN"] == "textsize" || ThreadReadingFixture.mode != nil { return }
+            #endif
+            Task { await refreshNew() }
+        }
+        .refreshable { dmUnread = await api.dmUnread(); await loadChatStat(); await session.refresh(); await refreshNew() }
         .onReceive(NotificationCenter.default.publisher(for: .dcampMarkedAllRead)) { _ in
             Task { dmUnread = await api.dmUnread() }
         }

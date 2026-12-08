@@ -28,6 +28,9 @@ struct MainView: View {
     @State private var pendingNotifRoute: String?   // opened from the inbox sheet; pushed on dismiss
     @State private var showHelp = false
     @State private var rootPresenter = RootPresenter()   // sheets of pushed screens on the Mac (gotcha 15)
+    @State private var newStore = NewForYouStore()
+    @State private var showNew = false
+    @State private var pendingNewDest: Dest?            // a topic opened from the New window; pushed on dismiss
 
     var body: some View {
         VStack(spacing: 0) {
@@ -81,6 +84,13 @@ struct MainView: View {
             PersonCardView(personID: ref.id).environment(session).environment(router)
         }
         .dcSheet(isPresented: $showHelp) { HelpView() }
+        .dcSheet(isPresented: $showNew, onDismiss: {
+            Task { await newStore.windowClosed() }      // send held marks, re-read the count
+            // push AFTER the sheet is gone (pushing mid-dismiss is dropped — gotcha 7)
+            if let d = pendingNewDest { pendingNewDest = nil; path.append(d) }
+        }) {
+            NewForYouView(store: newStore) { pendingNewDest = $0 }
+        }
         // Sheets that pushed screens ask for via `rootSheet` (Mac only; see RootSheet.swift).
         .sheet(item: rootPresenter.binding(fullScreen: false), onDismiss: { rootPresenter.didDismiss() }) { $0.content }
         .fullScreenCover(item: rootPresenter.binding(fullScreen: true), onDismiss: { rootPresenter.didDismiss() }) { $0.content }
@@ -109,7 +119,9 @@ struct MainView: View {
 
     private var stack: some View {
         NavigationStack(path: $path) {
-            ForumsHomeView(path: $path, activityUnread: notifStore.unread) { showNotifs = true }
+            ForumsHomeView(path: $path, activityUnread: notifStore.unread, openActivity: { showNotifs = true },
+                           newCount: newStore.count, openNew: { showNew = true },
+                           refreshNew: { await newStore.refreshCount() })
                 .navigationDestination(for: Dest.self) { dest in
                     destination(dest).dcWideBack().modifier(DCTextSizePreference())
                         .toolbar {
@@ -117,7 +129,7 @@ struct MainView: View {
                             ToolbarItem(placement: .topBarTrailing) { bookmarksButton }
                         }
                 }
-                .dcampChrome(notifStore: notifStore, showNotifs: $showNotifs, showAccount: $showAccount,
+                .dcampChrome(notifStore: notifStore, newStore: newStore, showNotifs: $showNotifs, showAccount: $showAccount,
                              showBookmarks: $showBookmarks, showHelp: $showHelp, openSearch: openSearch)
         }
         .environment(\.dcHome, DCHomeAction(depth: path.count) { path.removeAll() })
@@ -230,6 +242,7 @@ struct MainView: View {
             else if screen == "search" { path = [.search] }
             else if screen == "chat" { path = [.chat] }
             else if screen == "dms" { path = [.dms] }
+            else if screen == "new" { showNew = true }
             else if screen == "anchored-navigation" {
                 router.threadSiblings = [100, 101]
                 path = [.comment(100, 12)]
@@ -282,6 +295,7 @@ struct MainView: View {
 
 private struct DcampChrome: ViewModifier {
     let notifStore: NotificationsStore
+    let newStore: NewForYouStore
     @Binding var showNotifs: Bool
     @Binding var showAccount: Bool
     @Binding var showBookmarks: Bool
@@ -289,6 +303,7 @@ private struct DcampChrome: ViewModifier {
     let openSearch: () -> Void
     @Environment(SessionStore.self) private var session
     @State private var confirmMarkAll = false
+    @State private var markAllError: String?
 
     func body(content: Content) -> some View {
         content
@@ -296,7 +311,11 @@ private struct DcampChrome: ViewModifier {
             .confirmationDialog(T("Mark everything as read?"), isPresented: $confirmMarkAll, titleVisibility: .visible) {
                 Button(T("Mark all read")) {
                     Task {
+                        // New has its own read stamp (#11): mark it through a fresh snapshot.
+                        var newFailed: String?
+                        do { try await newStore.markEverything() } catch { newFailed = error.localizedDescription }
                         await DcampAPI.shared.markEverythingRead(forumIDs: session.boards.map(\.id))
+                        if let newFailed { markAllError = newFailed }
                         await session.refresh()
                         await notifStore.refreshUnread()
                         NotificationCenter.default.post(name: .dcampMarkedAllRead, object: nil)
@@ -304,7 +323,13 @@ private struct DcampChrome: ViewModifier {
                 }
                 Button(T("Cancel"), role: .cancel) {}
             } message: {
-                Text(T("This clears the unread counts on every forum, the chat room, your direct messages and the bell."))
+                Text(T("This clears the unread counts on every forum, the chat room, your direct messages, the bell and New."))
+            }
+            .alert(T("Couldn't mark New as read"), isPresented: Binding(get: { markAllError != nil },
+                                                                     set: { if !$0 { markAllError = nil } })) {
+                Button(T("OK"), role: .cancel) {}
+            } message: {
+                Text(markAllError ?? "")
             }
             // Custom top bar (not the system navigation toolbar): the brand must render
             // FLAT — never inside the iOS 26 glass pill that reads as a tappable button
@@ -364,9 +389,9 @@ private struct DcampChrome: ViewModifier {
 }
 
 private extension View {
-    func dcampChrome(notifStore: NotificationsStore, showNotifs: Binding<Bool>, showAccount: Binding<Bool>,
+    func dcampChrome(notifStore: NotificationsStore, newStore: NewForYouStore, showNotifs: Binding<Bool>, showAccount: Binding<Bool>,
                      showBookmarks: Binding<Bool>, showHelp: Binding<Bool>, openSearch: @escaping () -> Void) -> some View {
-        modifier(DcampChrome(notifStore: notifStore, showNotifs: showNotifs, showAccount: showAccount,
+        modifier(DcampChrome(notifStore: notifStore, newStore: newStore, showNotifs: showNotifs, showAccount: showAccount,
                              showBookmarks: showBookmarks, showHelp: showHelp, openSearch: openSearch))
     }
 }

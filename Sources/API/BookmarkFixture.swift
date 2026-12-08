@@ -70,8 +70,13 @@ actor BookmarkFixtureServer {
             items.removeAll { $0.messageId == mid && $0.commentId == cid }
             if on == "1" { items.insert(BookmarkFixture.item(messageID: mid, commentID: cid), at: 0) }
             return Data(#"{"ok":true}"#.utf8)
+        case "new_for_you", "new_for_you_read":
+            return try await NewForYouFixtureServer.shared.data(action, params)
+        case "mark_read":
+            return Data(#"{"ok":true}"#.utf8)
         case "message":
             let mid = Int(params["id"] ?? "") ?? 100
+            await NewForYouFixtureServer.shared.opened(mid)
             let count = mid == 101 ? 60 : 40
             let offset = mid == 101 ? 1000 : 0
             let comments = (1...count).map {

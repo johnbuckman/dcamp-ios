@@ -764,7 +764,7 @@ struct DMThread: Codable {
 }
 
 /// A server flag that may come as a Bool, a number or a string ("1"/"true").
-struct LooseBool: Codable, Equatable {
+struct LooseBool: Codable, Hashable {
     var on: Bool
     init(_ on: Bool) { self.on = on }
     init(from decoder: Decoder) throws {
@@ -955,4 +955,43 @@ struct MemberCocktail: Decodable, Identifiable {
 struct Lenient<T: Decodable>: Decodable {
     var value: T?
     init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+}
+
+// MARK: - New for you (`new_for_you`)
+
+/// One `new_for_you` row: a topic with posts the viewer hasn't read, from the server's
+/// shared read state (johnbuckman/dcamp-ios#11). `latest_at` is the newest unread post;
+/// a row is marked read only up to it, so later replies stay unread.
+struct NewForYouItem: Codable, Identifiable, Hashable {
+    let mid: Int
+    var subject: String?
+    var slug: String?
+    var projectId: Int?
+    var forum: String?
+    /// Unread posts: replies from others since the last visit, or 1 + replies for a
+    /// topic never opened.
+    var unread: Int?
+    var isNewTopic: LooseBool?
+    let latestAt: Int
+    /// The first unread reply; nil for a topic never opened (start at the top).
+    var firstUnreadCid: Int?
+    var latestAuthor: Person?
+    var preview: String?
+
+    var id: Int { mid }
+    var isNew: Bool { isNewTopic?.on ?? false }
+    var unreadCount: Int { unread ?? 0 }
+    /// Where tapping the row goes: the first unread reply, or the top of a new topic.
+    var destination: Dest { firstUnreadCid.map { .comment(mid, $0) } ?? .thread(mid) }
+}
+
+/// A `new_for_you` page. The totals cover the whole list, not just this page.
+/// `snapshot` bounds a whole-list mark read; `next_cursor` ("<latest_at>,<mid>") is
+/// null on the last page.
+struct NewForYouPage: Codable {
+    var items: [NewForYouItem] = []
+    var totalTopics: Int?
+    var totalUnread: Int?
+    var snapshot: Int?
+    var nextCursor: String?
 }
