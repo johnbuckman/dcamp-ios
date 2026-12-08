@@ -113,7 +113,7 @@ final class ChatStore {
     }
     var sendError: String?
     func send(html: String) async -> Bool {
-        guard !PlainText.strip(html).isEmpty else { return false }
+        guard PlainText.hasContent(html) else { return false }   // a photo-only message counts
         UserActivity.touch()
         do { try await api.chatPost(bodyHTML: html); await reload(); return true }
         catch { sendError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription; return false }
@@ -433,7 +433,7 @@ final class DMThreadStore {
     }
     var sendError: String?
     func send(html: String) async -> Bool {
-        guard !PlainText.strip(html).isEmpty else { return false }
+        guard PlainText.hasContent(html) else { return false }   // a photo-only message counts
         UserActivity.touch()
         do { try await api.dmSend(convoID: convoID, bodyHTML: html); await reload(); return true }
         catch { sendError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription; return false }

@@ -162,7 +162,9 @@
   editorEl.addEventListener("keydown", function (e) {
     // A held arrow or Delete is repeated by Swift (dcampRepeatKey above). If WebKit
     // reports a repeat of its own, don't let it act too: one repeat per tick.
-    if (e.repeat && /^(Arrow(Left|Right|Up|Down)|Backspace|Delete)$/.test(e.key)) { e.preventDefault(); return; }
+    // Mac only (window.dcampSwiftRepeats, set by ComposerWebView under Catalyst): on an
+    // iPad hardware keyboard nothing in Swift repeats, so WebKit's own repeat must act.
+    if (window.dcampSwiftRepeats && e.repeat && /^(Arrow(Left|Right|Up|Down)|Backspace|Delete)$/.test(e.key)) { e.preventDefault(); return; }
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); post({ type: "submit" }); }
     // Also intercept here directly (belt & suspenders — some platforms deliver
     // the keydown to JS before the native manager; Catalyst does not).
@@ -177,6 +179,9 @@
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
     });
   }
+
+  // No name/size caption under uploaded photos, as on the web (dcamp.js sets the same).
+  try { Trix.config.attachments.preview.caption = { name: false, size: false }; } catch (e) {}
 
   // --- text colour + highlight (fgColor/bgColor Trix attrs, matches dcamp.js) ---
   try {

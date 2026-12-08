@@ -345,6 +345,12 @@ struct ComposerWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> ComposerHostView {
         let cfg = WKWebViewConfiguration()
         cfg.userContentController.add(context.coordinator, name: "composer")
+        #if targetEnvironment(macCatalyst)
+        // ArrowKeyRepeat drives held arrow/Delete keys on the Mac; tell the page to drop
+        // WebKit's own repeats there (only there: iPad keyboards rely on them).
+        cfg.userContentController.addUserScript(WKUserScript(source: "window.dcampSwiftRepeats = true;",
+                                                             injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        #endif
         let web = WKWebView(frame: .zero, configuration: cfg)
         web.isOpaque = false
         web.backgroundColor = .clear
