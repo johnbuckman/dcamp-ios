@@ -150,10 +150,11 @@ actor DcampAPI {
         let r: ActivityUnreadResult = try await call("activity_unread")
         return r.unread ?? 0
     }
-    /// Mark feed rows read. `ids` = the rows' notif ids (CSV); `boosts` clears the
-    /// reaction roundup. Both empty/false = mark EVERYTHING read.
+    /// Reactions on the viewer's posts, grouped per post (the web's viewReactions).
     func reactionsFeed() async throws -> ReactionsFeed { try await call("reactions_feed") }
 
+    /// Mark feed rows read. `ids` = the rows' notif ids (CSV); `boosts` clears the
+    /// reaction roundup. Both empty/false = mark EVERYTHING read.
     func activityRead(ids: String = "", boosts: Bool = false) async {
         var p = ["ids": ids]
         if boosts { p["boosts"] = "1" }
