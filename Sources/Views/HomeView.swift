@@ -88,6 +88,7 @@ struct ForumsHomeView: View {
     @State private var dragging: String?
     @State private var showHidden = false
     @State private var confirmReset = false
+    @Environment(\.horizontalSizeClass) private var hSize
 
     // Matches the web forums grid: repeat(auto-fill, minmax(240px, 1fr)).
     private let cols = [GridItem(.adaptive(minimum: 240), spacing: 14)]
@@ -119,7 +120,9 @@ struct ForumsHomeView: View {
                     }
                 }
 
-                SummarizeBar(kind: .home) {
+                // On a phone the New pill sits beside the window picker, where it always
+                // fits; after Recent activity the line was full, so a count made it wrap.
+                SummarizeBar(kind: .home, besideWindow: hSize == .compact ? AnyView(newPill) : nil) {
                     Button(action: openActivity) {
                         HStack(spacing: 6) {
                             Image(systemName: "clock.arrow.circlepath")
@@ -133,22 +136,7 @@ struct ForumsHomeView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("recent-activity")
-                    // Same pill as Recent activity, its red count first (#11).
-                    Button(action: openNew) {
-                        HStack(spacing: 6) {
-                            if newCount > 0 { UnreadPip(count: newCount, color: .red, fontSize: 11) }
-                            Text(T("New"))
-                        }
-                        .dcFont(size: 14, weight: .semibold).foregroundStyle(Color.dcInk)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Color.dcPanel, in: Capsule())
-                        .overlay(Capsule().stroke(Color.dcLineStrong, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(newCount > 0 ? "\(T("New")), \(newCount)" : T("New"))
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityIdentifier("new-for-you")
+                    if hSize != .compact { newPill }
                     Button { showEmailSummaries = true } label: {
                         Text(T("Email summaries") + " →").dcFont(size: 14).foregroundStyle(Color.dcMuted)
                             .padding(.vertical, 7)   // the row aligns tops: match the pills' height
@@ -219,6 +207,25 @@ struct ForumsHomeView: View {
             }
         }
         .onDisappear { editing = false }
+    }
+
+    /// Same pill as Recent activity, its red count first (#11).
+    private var newPill: some View {
+        Button(action: openNew) {
+            HStack(spacing: 6) {
+                if newCount > 0 { UnreadPip(count: newCount, color: .red, fontSize: 11) }
+                Text(T("New"))
+            }
+            .dcFont(size: 14, weight: .semibold).foregroundStyle(Color.dcInk)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Color.dcPanel, in: Capsule())
+            .overlay(Capsule().stroke(Color.dcLineStrong, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(newCount > 0 ? "\(T("New")), \(newCount)" : T("New"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("new-for-you")
     }
 
     /// One section's cards. `section` = the section's default key order (drag

@@ -54,6 +54,10 @@ struct SummarizeBar<Extra: View>: View {
     /// The viewer's previous visit (epoch), for "since your last visit". The home
     /// bar asks the server instead (home_summary_info).
     var lastVisit: Int? = nil
+    /// Shown right after the window picker, before Show summary (the home page's New
+    /// pill on a phone, where that line has room to spare and nothing then shifts when
+    /// its count comes and goes).
+    var besideWindow: AnyView? = nil
     /// Shown after the buttons (the home page's Recent activity, Email summaries).
     @ViewBuilder var extra: () -> Extra
 
@@ -99,6 +103,7 @@ struct SummarizeBar<Extra: View>: View {
                     .overlay(Capsule().stroke(Color.dcLineStrong, lineWidth: 1))
                 }
                 .accessibilityIdentifier("summary-window")
+                if let besideWindow { besideWindow }
                 Button(expanded ? T("Hide summary") : haveSummary ? T("Show summary") : T("Summarize")) { toggle() }
                     .buttonStyle(DCPrimaryButtonStyle())
                     .accessibilityIdentifier("summary-go")
