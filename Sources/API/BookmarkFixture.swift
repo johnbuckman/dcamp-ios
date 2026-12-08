@@ -8,6 +8,8 @@ enum BookmarkFixture {
     static var enabled: Bool { ProcessInfo.processInfo.environment["DCAMP_BOOKMARKS_TEST"] != nil }
     static var mode: String { ProcessInfo.processInfo.environment["DCAMP_BOOKMARKS_TEST"] ?? "" }
     static var slowImages: Bool { ProcessInfo.processInfo.environment["DCAMP_SLOW_IMAGES"] != nil }
+    /// `DCAMP_SLOW_IMAGES=all`: a photo in every reply of topic 101, each 0.3 s late (scroll load).
+    static var photoEveryReply: Bool { ProcessInfo.processInfo.environment["DCAMP_SLOW_IMAGES"] == "all" }
     static let author = Person(id: -5, name: "Test member", initials: "TM")
     /// A shot preview blob: pressure rising to 9 bar, flow to 2 ml/s, weight to 36 g.
     static var shotPreview: String {
@@ -78,7 +80,8 @@ actor BookmarkFixtureServer {
             let offset = mid == 101 ? 1000 : 0
             // DCAMP_SLOW_IMAGES: photos in the replies just above 101's first unread (1036)
             // that arrive late and grow from the placeholder, as they do on a real network.
-            let photos = BookmarkFixture.slowImages && mid == 101 ? Set(1026...1035) : []
+            let photos = !BookmarkFixture.slowImages || mid != 101 ? []
+                : BookmarkFixture.photoEveryReply ? Set(1001...1060) : Set(1026...1035)
             if !photos.isEmpty { FixtureImageProtocol.install() }
             let comments = (1...count).map {
                 let id = offset + $0
@@ -215,7 +218,7 @@ final class FixtureImageProtocol: URLProtocol {
         Self.requested.append(url.lastPathComponent)
         FileHandle.standardError.write(Data("FIXTURE-IMAGE requested \(url.lastPathComponent)\n".utf8))
         let n = Int(url.lastPathComponent.filter(\.isNumber)) ?? 1026
-        let delay = 1.0 + Double(max(n - 1026, 0)) * 0.4
+        let delay = BookmarkFixture.photoEveryReply ? 0.3 : 1.0 + Double(max(n - 1026, 0)) * 0.4
         DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { return }
             let png = UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 900)).pngData { ctx in

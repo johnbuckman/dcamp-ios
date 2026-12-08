@@ -422,34 +422,33 @@ struct ZoomableTrixImage: View {
 
 }
 
-/// Calls `onNear` once its view is within about a screen of the visible area, checking
-/// as the view moves (scrolling). The first check waits a moment so a page that opens
-/// part-way down (at a linked reply) isn't judged from where it was laid out first.
+/// Calls `onNear` once its view is within two screens of the visible part of the scroll
+/// view. `onGeometryChange` runs its action only when the near/far answer flips, so a
+/// page full of waiting photos costs nothing per scroll frame (an earlier version kept
+/// each photo's frame in view state, which made long topics choppy to scroll). The
+/// first check waits a moment so a page that opens part-way down (at a linked reply)
+/// isn't judged from where it was laid out first.
 private struct NearScreenProbe: View {
     let onNear: () -> Void
-    @State private var frame: CGRect = .null
+    @State private var near = false
     @State private var settled = false
 
     var body: some View {
-        GeometryReader { g in
-            Color.clear
-                .onAppear {
-                    frame = g.frame(in: .global)
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 400_000_000)
-                        settled = true
-                        check()
-                    }
-                }
-                .onChange(of: g.frame(in: .global)) { _, f in frame = f; check() }
-        }
-    }
-
-    private func check() {
-        guard settled, !frame.isNull else { return }
-        let h = (UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }?.keyWindow?.bounds.height) ?? 1000
-        if frame.maxY > -h && frame.minY < 2 * h { onNear() }
+        Color.clear
+            .onGeometryChange(for: Bool.self) { g in
+                let view = g.frame(in: .scrollView)
+                guard let visible = g.bounds(of: .scrollView) else { return true }   // not in a scroll view
+                let h = max(visible.height, 1)
+                return view.maxY > visible.minY - 2 * h && view.minY < visible.maxY + 2 * h
+            } action: { isNear in
+                near = isNear
+                if settled && isNear { onNear() }
+            }
+            .task {
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                settled = true
+                if near { onNear() }
+            }
     }
 }
 

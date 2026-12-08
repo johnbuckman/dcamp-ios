@@ -274,7 +274,9 @@ struct ThreadDetailView: View {
     /// done anything since it was set (then they're in charge of the scroll).
     private func holdPin(_ proxy: ScrollViewProxy) {
         guard let p = pin else { return }
-        guard UserActivity.last < p.since else { pin = nil; return }
+        // Let go once the member does anything, and in any case after a few seconds:
+        // a late change shouldn't pull the page out from under them.
+        guard UserActivity.last < p.since, Date().timeIntervalSince(p.since) < ScrollPin.lifetime else { pin = nil; return }
         proxy.scrollTo(p.id, anchor: p.anchor)
     }
 
@@ -765,4 +767,5 @@ struct ScrollPin: Equatable {
     let id: String
     let anchor: UnitPoint
     let since = Date()
+    static let lifetime: TimeInterval = 8
 }
