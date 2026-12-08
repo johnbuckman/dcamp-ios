@@ -47,8 +47,9 @@ final class ReplyLinkUITests: XCTestCase {
 }
 
 extension ReplyLinkUITests {
-    /// Photos far above the reply aren't fetched until the member scrolls toward them.
-    func testPhotosAboveLoadOnlyWhenScrolledTo() {
+    /// The reply list is lazy: replies far above the linked one (and their photos) aren't
+    /// built until the member scrolls up to them.
+    func testRepliesFarAboveAreBuiltOnlyWhenScrolledTo() {
         let app = XCUIApplication()
         app.launchEnvironment["DCAMP_BOOKMARKS_TEST"] = "populated"
         app.launchEnvironment["DCAMP_BOOKMARKS_SCREEN"] = "reply"
@@ -56,11 +57,9 @@ extension ReplyLinkUITests {
         app.launch()
         let r = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Reply 1036:")).firstMatch
         XCTAssertTrue(r.waitForExistence(timeout: 10))
-        sleep(5)
-        let waiting = app.descendants(matching: .any).matching(identifier: "trix-image-waiting")
-        XCTAssertGreaterThan(waiting.count, 0, "photos far above the reply are left alone")
-        for _ in 0..<10 where waiting.count > 0 { app.swipeDown(); sleep(1) }
-        let allIn = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in waiting.count == 0 }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [allIn], timeout: 15), .completed, "scrolling up loads them")
+        let far = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Reply 1001:")).firstMatch
+        XCTAssertFalse(far.exists, "35 replies up isn't built yet")
+        for _ in 0..<15 where !far.exists { app.swipeDown(velocity: .fast) }
+        XCTAssertTrue(far.waitForExistence(timeout: 5), "scrolling up builds it")
     }
 }

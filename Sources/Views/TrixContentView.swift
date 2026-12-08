@@ -14,7 +14,7 @@ struct TrixContentView: View {
     var paragraphSpacing: CGFloat = 0
 
     @Environment(Router.self) private var router
-    private var blocks: [TrixBlock] { TrixParser.parse(html) }
+    private var blocks: [TrixBlock] { TrixParser.cachedParse(html) }
 
     var body: some View {
         let blocks = self.blocks
@@ -332,9 +332,6 @@ struct ZoomableTrixImage: View {
     @State private var useOriginal = false
     @State private var retries = 0          // failed loads of the original so far
     @State private var attempt = 0          // bumps the AsyncImage identity to force a reload
-    /// Within about a screen of the visible area: only then is the picture fetched, so a
-    /// long topic opened at a reply doesn't download every photo above it.
-    @State private var near = false
 
     /// Inline display uses a width-capped .avif variant (fast to fetch); the
     /// zoom viewer always opens the full original. If the scaled variant fails to
@@ -355,14 +352,8 @@ struct ZoomableTrixImage: View {
     }
 
     var body: some View {
-        Group {
-            if near { picture }
-            else {
-                placeholder(progress: false).background(NearScreenProbe { near = true })
-                    .accessibilityIdentifier("trix-image-waiting")
-            }
-        }
-        .rootFullScreenCover(isPresented: $showFull) { ImageZoomViewer(url: url) }
+        picture
+            .rootFullScreenCover(isPresented: $showFull) { ImageZoomViewer(url: url) }
     }
 
     private var picture: some View {
@@ -420,36 +411,6 @@ struct ZoomableTrixImage: View {
         }
     }
 
-}
-
-/// Calls `onNear` once its view is within two screens of the visible part of the scroll
-/// view. `onGeometryChange` runs its action only when the near/far answer flips, so a
-/// page full of waiting photos costs nothing per scroll frame (an earlier version kept
-/// each photo's frame in view state, which made long topics choppy to scroll). The
-/// first check waits a moment so a page that opens part-way down (at a linked reply)
-/// isn't judged from where it was laid out first.
-private struct NearScreenProbe: View {
-    let onNear: () -> Void
-    @State private var near = false
-    @State private var settled = false
-
-    var body: some View {
-        Color.clear
-            .onGeometryChange(for: Bool.self) { g in
-                let view = g.frame(in: .scrollView)
-                guard let visible = g.bounds(of: .scrollView) else { return true }   // not in a scroll view
-                let h = max(visible.height, 1)
-                return view.maxY > visible.minY - 2 * h && view.minY < visible.maxY + 2 * h
-            } action: { isNear in
-                near = isNear
-                if settled && isNear { onNear() }
-            }
-            .task {
-                try? await Task.sleep(nanoseconds: 400_000_000)
-                settled = true
-                if near { onNear() }
-            }
-    }
 }
 
 /// Full-screen image viewer: pinch to zoom, drag to pan, double-tap to toggle,

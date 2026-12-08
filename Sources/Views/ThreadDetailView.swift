@@ -32,6 +32,9 @@ struct ThreadDetailView: View {
     /// The place being held while the page settles (photos above it load and grow).
     /// Dropped as soon as the member touches, scrolls or clicks anything.
     @State private var pin: ScrollPin?
+    /// The topic whose starting place has been set. Coming Back to this screen reruns its
+    /// task: it then refreshes without hiding the page or moving it.
+    @State private var positionedFor: Int?
     @State private var showAll = false          // "Load all messages" pressed for this thread
     @State private var collapsedTotal: Int?     // real comment count while the server sent a collapsed window
     @State private var collapsedHead = 10       // how many of `comments` are the head (the rest is the tail)
@@ -86,9 +89,9 @@ struct ThreadDetailView: View {
     private var hiddenCount: Int { comments.count - visibleComments.count }
 
     /// The first comment posted after the viewer's previous visit (for the marker).
-    private var firstUnreadCommentID: Int? {
+    private func firstUnread(in shown: [Comment]) -> Int? {
         guard let lv = lastVisit, lv > 0 else { return nil }
-        return visibleComments.first(where: { ($0.createdAt ?? 0) > lv })?.id
+        return shown.first(where: { ($0.createdAt ?? 0) > lv })?.id
     }
 
     private var initialReadingPosition: ThreadReadingPosition {
@@ -123,13 +126,19 @@ struct ThreadDetailView: View {
                 threadFilterChip
                 if let m = message {
                     messageCard(m)
-                    if !visibleComments.isEmpty {
-                        let shownCount = hiddenMiddle > 0 ? visibleComments.count + hiddenMiddle : visibleComments.count
+                    // Worked out once per render, not once per row (that was n² on long topics).
+                    let shown = visibleComments
+                    let firstUnreadID = firstUnread(in: shown)
+                    if !shown.isEmpty {
+                        let shownCount = hiddenMiddle > 0 ? shown.count + hiddenMiddle : shown.count
                         Text((shownCount == 1 ? T("{n} comment") : T("{n} comments")).replacingOccurrences(of: "{n}", with: "\(shownCount)"))
                             .dcFont(size: 16, weight: .bold).foregroundStyle(Color.dcInk).padding(.top, 4)
-                        VStack(spacing: 0) {
-                            ForEach(visibleComments) { c in
-                                if c.id == firstUnreadCommentID { SinceLastVisitDivider() }
+                        // Lazy: only replies near the screen exist. With every reply alive, each
+                        // Mac scroll-wheel event hover-hit-tested all of their views, which froze
+                        // long topics (a 6 s spin on a few hundred replies).
+                        LazyVStack(spacing: 0) {
+                            ForEach(shown) { c in
+                                if c.id == firstUnreadID { SinceLastVisitDivider() }
                                 commentRow(c).id("c-\(c.id)")
                                 Divider().background(Color.dcLine)
                                 if hiddenMiddle > 0, c.id == headBoundaryID { loadAllRow }
@@ -240,10 +249,10 @@ struct ThreadDetailView: View {
             }
         }
         .task(id: currentID) {
-            entryPosition = nil
-            pin = nil
-            positioned = false
+            let first = positionedFor != currentID
+            if first { entryPosition = nil; pin = nil; positioned = false }
             await load()
+            guard first else { positioned = true; return await poll() }
             entryPosition = initialReadingPosition
             // Deep links take priority, then unread replies. Already-read topics
             // open at the end, where the caught-up message makes their state clear.
@@ -260,13 +269,18 @@ struct ThreadDetailView: View {
             }
             if let pin { proxy.scrollTo(pin.id, anchor: pin.anchor) }
             positioned = true
-            // Live updates: new comments + streaming @derek/@deepseek replies.
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                if Task.isCancelled { break }
-                await pollUpdate()
-            }
+            positionedFor = currentID
+            await poll()
         }
+        }
+    }
+
+    /// Live updates: new comments + streaming @derek/@deepseek replies.
+    private func poll() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if Task.isCancelled { break }
+            await pollUpdate()
         }
     }
 

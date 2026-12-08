@@ -76,11 +76,14 @@ actor BookmarkFixtureServer {
             return Data(#"{"ok":true}"#.utf8)
         case "message":
             let mid = Int(params["id"] ?? "") ?? 100
-            let count = mid == 101 ? 60 : 40
-            let offset = mid == 101 ? 1000 : 0
+            // Topic 102 is a long one (DCAMP_BOOKMARKS_SCREEN=big): 400 replies of a few
+            // formatted paragraphs, a photo in every 8th, for checking scroll cost.
+            let count = mid == 101 ? 60 : mid == 102 ? 400 : 40
+            let offset = mid == 101 ? 1000 : mid == 102 ? 2000 : 0
             // DCAMP_SLOW_IMAGES: photos in the replies just above 101's first unread (1036)
             // that arrive late and grow from the placeholder, as they do on a real network.
-            let photos = !BookmarkFixture.slowImages || mid != 101 ? []
+            let photos = mid == 102 ? Set(stride(from: 2008, through: 2400, by: 8))
+                : !BookmarkFixture.slowImages || mid != 101 ? []
                 : BookmarkFixture.photoEveryReply ? Set(1001...1060) : Set(1026...1035)
             if !photos.isEmpty { FixtureImageProtocol.install() }
             let comments = (1...count).map {
@@ -91,10 +94,15 @@ actor BookmarkFixtureServer {
                 let photo = !photos.contains(id) ? ""
                     : id % 2 == 0 ? "<figure class=\"attachment attachment--preview\" data-trix-attachment=\"{&quot;contentType&quot;:&quot;image/png&quot;,&quot;height&quot;:900,&quot;width&quot;:1200}\"><img src=\"\(src)\" width=\"1200\" height=\"900\"></figure>"
                     : "<div><img src=\"\(src)\"></div>"
-                return Comment(id: id, messageId: mid, body: "<p>Reply \(id): saved comment destination.</p>" + photo,
+                let text = mid != 102 ? "<p>Reply \(id): saved comment destination.</p>"
+                    : "<div>Reply \(id): I tried the <strong>new profile</strong> with a finer grind and it ran much slower than before.<br><br>"
+                    + "Settings were <em>18 g in, 36 g out</em>, about 32 seconds. See <a href=\"https://decentespresso.com/docs\">the docs</a> for the rest.<br><br>"
+                    + "Anyone else seeing this on the latest firmware? It started after the update last week.</div>"
+                    + "<ul><li>Grinder: flat burrs</li><li>Basket: 18 g</li></ul>"
+                return Comment(id: id, messageId: mid, body: text + photo,
                                createdAt: 1_790_000_000 + $0, author: BookmarkFixture.author)
             }
-            let collapsed = mid != 101 && params["c"] == nil && params["all"] != "1"
+            let collapsed = mid != 101 && mid != 102 && params["c"] == nil && params["all"] != "1"
             let state = ThreadBookmarks(m: items.contains { $0.messageId == mid && $0.commentId == 0 } ? 1 : 0,
                                         c: items.filter { $0.messageId == mid && $0.commentId > 0 }.map(\.commentId))
             return try encoder.encode(MessageResponse(ok: true, lastVisit: mid == 101 ? 1_790_000_035 : nil, bookmarks: state,
@@ -218,7 +226,7 @@ final class FixtureImageProtocol: URLProtocol {
         Self.requested.append(url.lastPathComponent)
         FileHandle.standardError.write(Data("FIXTURE-IMAGE requested \(url.lastPathComponent)\n".utf8))
         let n = Int(url.lastPathComponent.filter(\.isNumber)) ?? 1026
-        let delay = BookmarkFixture.photoEveryReply ? 0.3 : 1.0 + Double(max(n - 1026, 0)) * 0.4
+        let delay = BookmarkFixture.photoEveryReply || n >= 2000 ? 0.3 : 1.0 + Double(max(n - 1026, 0)) * 0.4
         DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { return }
             let png = UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 900)).pngData { ctx in

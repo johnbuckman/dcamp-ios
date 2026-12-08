@@ -41,6 +41,22 @@ enum TrixBlock: Identifiable {
 
 enum TrixParser {
 
+    /// `parse`, remembered per HTML string: a view re-renders far more often than its post
+    /// changes, and parsing is regex work. Bounded, and dropped under memory pressure.
+    static func cachedParse(_ html: String) -> [TrixBlock] {
+        let key = html as NSString
+        if let hit = cache.object(forKey: key) { return hit.blocks }
+        let blocks = parse(html)
+        cache.setObject(Parsed(blocks), forKey: key, cost: html.utf8.count)
+        return blocks
+    }
+    private final class Parsed { let blocks: [TrixBlock]; init(_ b: [TrixBlock]) { blocks = b } }
+    nonisolated(unsafe) private static let cache: NSCache<NSString, Parsed> = {
+        let c = NSCache<NSString, Parsed>()
+        c.totalCostLimit = 8 << 20   // about 8 MB of source HTML
+        return c
+    }()
+
     static func parse(_ html: String) -> [TrixBlock] {
         // Legacy plain-text body (some imported comments): no tags, so its newlines
         // ARE the line breaks — render as-is instead of collapsing them like HTML.
