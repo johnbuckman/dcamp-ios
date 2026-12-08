@@ -125,6 +125,12 @@ actor BookmarkFixtureServer {
             return Data(##"{"ok":true,"shots":[{"url":"https://example.com/shot/1","profile":"Blooming espresso","roaster":"Prodigal","bean":"Gesha","ts":\##(Int(Date().timeIntervalSince1970) - 7200),"preview":"\##(BookmarkFixture.shotPreview)"}]}"##.utf8)
         case "member_cocktails":
             return Data(##"{"ok":true,"cocktails":[{"url":"https://example.com/c/1","name":"Espresso martini","ts":\##(Int(Date().timeIntervalSince1970) - 86400)}],"more_url":"https://example.com/made"}"##.utf8)
+        case "reactions_feed":
+            // Two of your posts got reactions: one with a new one since the roundup.
+            let now = Int(Date().timeIntervalSince1970)
+            return Data(##"{"ok":true,"groups":[{"type":"message","subject":"Bookmark fixture post","snippet":"A post for testing the bookmark menu.","route":"#/message/100","count":2,"new":1,"last_at":\##(now - 3600),"reactors":[{"person":{"id":-6,"name":"Other member"},"content":"&#x1F44D;","new":1,"created_at":\##(now - 3600)},{"person":{"id":-7,"name":"Third member"},"content":"Great tip","new":0,"created_at":\##(now - 86400)}]},{"type":"comment","subject":"Grinder settings","route":"#/message/100?c=12","count":1,"new":0,"last_at":\##(now - 172800),"reactors":[{"person":{"id":-6,"name":"Other member"},"content":"fa:star","new":0}]}]}"##.utf8)
+        case "activity_read":
+            return Data(#"{"ok":true}"#.utf8)
         default:
             throw failure()
         }

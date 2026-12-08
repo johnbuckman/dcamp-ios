@@ -82,7 +82,9 @@ struct NotificationsView: View {
 
     private func open(_ item: ActivityItem) {
         Task { await store.markRead(item) }
-        guard let route = item.route, !route.isEmpty else { return }
+        // The reactions roundup opens "Reactions on your posts", like the web (dcamp.js 9112).
+        let route = item.kind == "boostsum" ? "#/reactions" : item.route
+        guard let route, !route.isEmpty else { return }
         onOpen(route)
         dismiss()
     }
