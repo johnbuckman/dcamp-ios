@@ -72,9 +72,12 @@ actor BookmarkFixtureServer {
             return Data(#"{"ok":true}"#.utf8)
         case "new_for_you", "new_for_you_read":
             return try await NewForYouFixtureServer.shared.data(action, params)
-        case "mark_read", "activity_feed", "activity_read", "dm_conversations":
+        // (One `where` for all four: on a multi-pattern case it would bind only the last.)
+        case let a where ["mark_read", "activity_feed", "activity_read", "dm_conversations"].contains(a)
+                         && NewForYouFixtureServer.isOn:
             // New merges mentions and DMs, so the bell and the DM list's unread counts
-            // keep state in the New fixture.
+            // keep state in the New fixture. Only for New's tests (DCAMP_NEW_TEST): other
+            // tests rely on the plain fixture leaving these unanswered.
             return try await NewForYouFixtureServer.shared.data(action, params)
         case "message":
             let mid = Int(params["id"] ?? "") ?? 100

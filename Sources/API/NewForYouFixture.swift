@@ -17,6 +17,8 @@ import Foundation
 /// Chat Room (its own row), a read mention and an unread reply (both left out), and
 /// group DM 8 with 2 unread. `empty` has none of them.
 actor NewForYouFixtureServer {
+    /// Set by New's UI tests; only then does this fixture answer the bell and DM list.
+    nonisolated static var isOn: Bool { ProcessInfo.processInfo.environment["DCAMP_NEW_TEST"] != nil }
     static let shared = NewForYouFixtureServer()
 
     private struct Topic {
