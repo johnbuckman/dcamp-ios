@@ -635,16 +635,37 @@ enum DcampRoute {
         return (parts[1], parts[2])
     }
 
-    /// DM conversation id from a "/dm/123" or "/pings/123" route.
+    /// DM conversation id from "#/pings/123", "/dm/123", or the web's clean
+    /// "/dcamp/dm/<viewer's id>/123", where the conversation is the SECOND number
+    /// (dcamp.js route(): the convo is the trailing numeric segment).
     static func dmID(from route: String?) -> Int? {
         guard let route else { return nil }
         for prefix in ["dm/", "pings/", "ping/"] {
             if let r = route.range(of: prefix) {
-                let digits = route[r.upperBound...].prefix { $0.isNumber }
-                if let id = Int(digits) { return id }
+                let rest = route[r.upperBound...]
+                let digits = rest.prefix { $0.isNumber }
+                guard let first = Int(digits) else { continue }
+                let after = rest.dropFirst(digits.count)
+                if after.hasPrefix("/"), let second = Int(after.dropFirst().prefix { $0.isNumber }) { return second }
+                return first
             }
         }
         return nil
+    }
+
+    /// The message a DM route points at: "#/pings/12?m=345" (search results).
+    static func dmMessageID(from route: String?) -> Int? {
+        // Only a real `m` query item, like dcamp.js route() (not "from=", "bcm=", …).
+        guard dmID(from: route) != nil, let route,
+              let r = route.range(of: "[?&]m=[0-9]+", options: .regularExpression) else { return nil }
+        return Int(route[r].drop { $0 != "=" }.dropFirst())
+    }
+
+    /// Where a DM route leads: the conversation, at one message if it names one.
+    static func dmDest(from route: String?) -> Dest? {
+        guard let id = dmID(from: route) else { return nil }
+        if let m = dmMessageID(from: route) { return .dmAt(id, m) }
+        return .dm(id)
     }
 
     /// A Chat Room route: "#/chat", "/chat?m=123" (summary citations, notifications,
@@ -703,6 +724,7 @@ struct DMConversation: Codable, Identifiable {
     let id: Int
     var lastAt: Int?
     var last: String?
+    var lastTr: String?            // the server's cached translation of `last` ("" when none)
     var lastId: Int?
     var unread: Int?
     var members: [Person] = []
@@ -710,6 +732,8 @@ struct DMConversation: Codable, Identifiable {
     var title: String {
         members.isEmpty ? "Conversation" : members.map(\.name).joined(separator: ", ")
     }
+    /// The last message as plain text, translated when the server has one (dcamp.js renderConv).
+    var preview: String { PlainText.strip((lastTr?.isEmpty == false ? lastTr : last) ?? "") }
     var lead: Person? { members.first }
     var unreadCount: Int { unread ?? 0 }
 }
@@ -734,6 +758,22 @@ struct DMThread: Codable {
     var messages: [DMMessage] = []
     var hasMore: Int?
     var maxId: Int?
+    /// A Basecamp-backed conversation (a ping): what you write is cross-posted.
+    var bcSynced: LooseBool?
+}
+
+/// A server flag that may come as a Bool, a number or a string ("1"/"true").
+struct LooseBool: Codable, Equatable {
+    var on: Bool
+    init(_ on: Bool) { self.on = on }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let b = try? c.decode(Bool.self) { on = b }
+        else if let n = try? c.decode(Int.self) { on = n != 0 }
+        else if let s = try? c.decode(String.self) { on = ["1", "true", "yes"].contains(s.lowercased()) }
+        else { on = false }
+    }
+    func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(on) }
 }
 
 /// A `ping_recipients` row. A Decent owner who isn't in dcamp yet comes with no
@@ -791,7 +831,7 @@ struct SearchHit: Codable {
         case "message": return "Thread"
         case "comment": return "Comment"
         case "chat": return "Chat"
-        case "pings", "dm": return "DM"
+        case "ping", "pings", "dm": return "DM"   // the server sends "ping" (dcamp.js typeLabel)
         default: return "Result"
         }
     }

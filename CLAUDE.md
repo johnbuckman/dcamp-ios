@@ -188,7 +188,8 @@ pass with the `SIMCTL_CHILD_` prefix:
 | `DCAMP_SMOKE_EMAIL` / `_PW` | auto-login (skips the login UI) |
 | `DCAMP_SMOKE_MSG` / `_POST` / `_NOTIF` / `_M56` | run API smokes, print results to **stderr** |
 | `DCAMP_SHOT_SCREEN` = `board｜thread｜shortthread｜chat｜dms｜dm｜settings｜notifs｜ipadsummary` (`DCAMP_SHOT_THREAD=<id>` picks the thread, `DCAMP_SHOT_BOARD=<id>` the forum; Blog = 5, Docs = 6) | jump straight to a screen **and skip the push prompt** |
-| `DCAMP_SHOT_QUERY=<q>` | with `DCAMP_SHOT_SCREEN=search`: pre-fill the search query (sim text input doesn't register) |
+| `DCAMP_SHOT_QUERY=<q>` (+ `DCAMP_SHOT_MORE=1`) | with `DCAMP_SHOT_SCREEN=search`: pre-fill the search query (sim text input doesn't register); `_MORE` expands the "Show N more results…" tail after 3s |
+| `DCAMP_BOOKMARKS_TEST=populated` + `DCAMP_BOOKMARKS_SCREEN` = `home｜bookmarks｜thread｜anchored-navigation｜dm｜dm-search｜search` | offline fixture (`BookmarkFixture.swift`, DEBUG only): signs in a test member and serves bookmarks, a thread, a 100-message DM (paged 40 at a time) and one DM search hit, with no server; `dm-search` opens that DM at message 5 |
 
 ```bash
 env SIMCTL_CHILD_DCAMP_SMOKE_EMAIL="$TEST_EMAIL" \
@@ -265,7 +266,7 @@ bot replies; coffee-cup app icon.
   `dcamp_native_apply_bearer`, which is what shows admins the Settings → Server Live/Test switch.)
 - `client=native` structured-content server mode (client parses the HTML fine).
 - Composer per-context placeholders (Trix ignores a late `setAttribute`), summary collapsible
-  `##` sections, DM thread keyset paging (`bca`/`bid`).
+  `##` sections.
 - **Poll backoff (v1.26)**: `PollingRealtime` keeps its base pace (chat 3s, DM 6s, notifs 20s)
   while the app was touched in the last 60s or something new arrived in the last 2 min, then
   doubles each quiet tick to 60s; 60s while inactive (Mac window behind others). `UserActivity`

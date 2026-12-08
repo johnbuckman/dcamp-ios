@@ -40,6 +40,64 @@ struct SendBar: View {
     }
 }
 
+/// The quote dcamp.js commitQuote inserts: "@Author wrote:" (a mention, then a link
+/// to the source) above a blockquote of the quoted text as plain text.
+enum QuoteHTML {
+    @MainActor static func make(_ html: String, aid: Int?, aname: String?, src: String?) -> String {
+        func esc(_ s: String) -> String {
+            s.replacingOccurrences(of: "&", with: "&amp;")
+                .replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: ">", with: "&gt;")
+                .replacingOccurrences(of: "\"", with: "&quot;")
+                .replacingOccurrences(of: "'", with: "&#39;")
+        }
+        let body = "<blockquote>" + esc(PlainText.strip(html))
+            .replacingOccurrences(of: "\n+", with: "<br>", options: .regularExpression) + "</blockquote>"
+        guard let aid, let aname, !aname.isEmpty else { return body }
+        let wrote = (src?.isEmpty == false) ? "<a href=\"\(esc(src!))\">\(esc(T("wrote"))):</a>" : "\(esc(T("wrote"))):"
+        return "<a href=\"#/p/\(aid)\">@\(esc(aname))</a> \(wrote)<br>" + body
+    }
+}
+
+/// The blinking block after a bot reply that is still being written (the web's
+/// `.streaming .content::after`).
+struct StreamingCaret: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+            let on = Int(ctx.date.timeIntervalSinceReferenceDate * 2) % 2 == 0
+            RoundedRectangle(cornerRadius: 1).frame(width: 7, height: 16).opacity(on ? 0.55 : 0)
+        }
+        // A blinking view is fully transparent half the time, which hides it from
+        // VoiceOver; a steady representation says it's still being written.
+        .accessibilityRepresentation { Text(T("Writing…")) }
+        .accessibilityIdentifier("streaming-caret")
+    }
+}
+
+/// How chat lines group (dcamp.js viewChat append): a line by the same author as
+/// the one before continues it (no avatar, name or divider), and a time is shown
+/// only when it reads differently from the last one shown.
+struct ChatGroupedLine: Identifiable {
+    let line: ChatLine
+    let continuation: Bool
+    let showTime: Bool
+    var id: Int { line.id }
+
+    @MainActor static func group(_ lines: [ChatLine]) -> [ChatGroupedLine] {
+        var out: [ChatGroupedLine] = []
+        var prevAuthor: Int?
+        var prevWhen = ""
+        for l in lines {
+            let cont = prevAuthor != nil && prevAuthor == l.author?.id
+            let when = RelativeTime.string(l.createdAt)
+            out.append(ChatGroupedLine(line: l, continuation: cont, showTime: when != prevWhen))
+            prevAuthor = l.author?.id
+            prevWhen = when
+        }
+        return out
+    }
+}
+
 /// A flat author-headed message row (chat + DM + comments), matching the web:
 /// name + DECENT + machine badge on top, rendered body below.
 struct LineRow: View {
@@ -47,13 +105,19 @@ struct LineRow: View {
     let html: String
     let createdAt: Int?
     var translated: String? = nil
+    /// Same author as the line above: no avatar or name (chat grouping).
+    var continuation = false
+    var showTime = true
+    var streaming = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Avatar(person: author, size: 36, tappable: true)   // web shows a per-line avatar; native was missing it
+            if continuation { Color.clear.frame(width: 36, height: 1) }
+            else { Avatar(person: author, size: 36, tappable: true) }   // web shows a per-line avatar
             VStack(alignment: .leading, spacing: 5) {
-                AuthorLine(person: author, date: createdAt)
+                if !continuation { AuthorLine(person: author, date: showTime ? createdAt : nil) }
                 TranslatableText(original: html, translated: translated, paragraphSpacing: 4).dcFont(size: 15)
+                if streaming { StreamingCaret().foregroundStyle(Color.dcInk) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -82,11 +146,29 @@ final class ChatStore {
             await reload()
         }
         realtime.start(interval: 3) { [weak self] in await self?.poll() ?? false }
+        followStreaming()
     }
-    func stop() { realtime.stop() }
+    func stop() { realtime.stop(); streamTask?.cancel(); streamTask = nil }
     func reload() async {
         if let r = try? await api.chatLines() {
             lines = r.lines; lastID = r.lastId ?? lines.last?.id ?? 0
+        }
+        followStreaming()
+    }
+    /// While a bot reply is being written, poll every 0.8 s so it types itself out
+    /// (dcamp.js startChatStream); back to the normal pace once it's done.
+    private var streamTask: Task<Void, Never>?
+    private func followStreaming() {
+        guard streamTask == nil, lines.contains(where: { ($0.streaming ?? 0) != 0 }) else { return }
+        streamTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(800))
+                guard let self, !Task.isCancelled else { return }
+                _ = await self.poll()
+                if !self.lines.contains(where: { ($0.streaming ?? 0) != 0 }) { break }
+            }
+            // A cancelled loop (stop()) leaves the handle alone: a restart may own it now.
+            if !Task.isCancelled { self?.streamTask = nil }
         }
     }
     /// true when new or still-streaming lines came in (keeps the poller fast)
@@ -109,6 +191,7 @@ final class ChatStore {
             lines = updated
         }
         lastID = max(lastID, r.lastId ?? lines.last?.id ?? lastID)
+        followStreaming()
         return !r.lines.isEmpty
     }
     var sendError: String?
@@ -141,6 +224,13 @@ struct ChatView: View {
         }
     }
 
+    /// Quote a whole line into the composer, as shown (translated when it is). Like
+    /// the web, a chat or DM quote names the author but links no source.
+    private func quote(_ line: ChatLine) {
+        let shown = (line.bodyTr?.isEmpty == false) ? line.bodyTr! : line.html
+        composerModel.insertQuote(QuoteHTML.make(shown, aid: line.author?.id, aname: line.author?.name, src: nil))
+    }
+
     private func copyChatLink(_ id: Int) {
         UIPasteboard.general.string = "https://decentespresso.com/support/dcamp/#/chat?m=\(id)"
     }
@@ -152,10 +242,17 @@ struct ChatView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         SummarizeBar(kind: .chat).padding(.bottom, 4)
                         VStack(spacing: 0) {
-                            ForEach(store.lines) { line in
+                            ForEach(ChatGroupedLine.group(store.lines)) { g in
+                                let line = g.line
+                                // A divider only between authors (dcamp.css .chat-line.cont).
+                                if g.continuation == false, line.id != store.lines.first?.id {
+                                    Divider().background(Color.dcLine)
+                                }
                                 // Chat lines have NO reactions on the web (boosts are messages/comments only).
                                 HStack(alignment: .top) {
-                                    LineRow(author: line.author, html: line.html, createdAt: line.createdAt, translated: line.bodyTr)
+                                    LineRow(author: line.author, html: line.html, createdAt: line.createdAt, translated: line.bodyTr,
+                                            continuation: g.continuation, showTime: g.showTime,
+                                            streaming: (line.streaming ?? 0) != 0)
                                     if session.isAdmin {
                                         Menu {
                                             Button { editingLine = line } label: { Label(T("Edit"), systemImage: "pencil") }
@@ -163,13 +260,16 @@ struct ChatView: View {
                                         } label: { Image(systemName: "ellipsis").foregroundStyle(Color.dcMuted).padding(4) }
                                     }
                                 }
+                                .padding(.top, g.continuation ? 0 : 6)
                                 .padding(.bottom, 4)
                                 .background(highlighted == line.id ? Color.yellow.opacity(0.25) : Color.clear)
                                 .id(line.id)
                                 .contextMenu {
+                                    if session.canPost {
+                                        Button { quote(line) } label: { Label(T("Quote & reply"), systemImage: "quote.opening") }
+                                    }
                                     Button { copyChatLink(line.id) } label: { Label(T("Link to this"), systemImage: "link") }
                                 }
-                                Divider().background(Color.dcLine)
                             }
                         }
                         .dcCard(padding: 8)
@@ -289,7 +389,10 @@ struct DMListView: View {
         // Coming back to the list (or, on iPad, opening another conversation) refreshes
         // it, like the web: reading a conversation clears its unread pip, and a sent
         // message moves it to the top. Before, the list only loaded when empty.
-        .task { if convos.isEmpty { await reload() } else { await refresh() } }
+        .task {
+            if convos.isEmpty { await reload() } else { await refresh() }
+            reopenLast()
+        }
         .errorAlert(T("Couldn’t archive"), message: $actionError)
         .task(id: selected) {
             guard selected != nil else { return }
@@ -297,6 +400,20 @@ struct DMListView: View {
             guard (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
             await refresh()
         }
+    }
+
+    /// The last conversation you had open, reopened when the list shows beside it
+    /// (dcamp.js select(): auto-open dcamp_last_dm if it's still in the list).
+    static var lastOpened: Int? {
+        get {
+            let v = UserDefaults.standard.object(forKey: "dcamp_last_dm")
+            return (v as? Int) ?? (v as? String).flatMap { Int($0) }
+        }
+        set { UserDefaults.standard.set(newValue, forKey: "dcamp_last_dm") }
+    }
+    private func reopenLast() {
+        guard twoPane, selected == nil, let last = Self.lastOpened, convos.contains(where: { $0.id == last }) else { return }
+        selected = last
     }
 
     private var listColumn: some View {
@@ -435,10 +552,10 @@ struct DMConversationRow: View {
     let convo: DMConversation
     var body: some View {
         HStack(spacing: 12) {
-            Avatar(person: convo.lead, size: 44)
+            DMAvatarStack(members: convo.members)
             VStack(alignment: .leading, spacing: 2) {
                 Text(convo.title).dcFont(size: 16, weight: .bold).foregroundStyle(Color.dcInk).lineLimit(1)
-                Text(PlainText.strip(convo.last ?? "")).dcFont(size: 14).foregroundStyle(Color.dcInkSoft).lineLimit(1)
+                Text(convo.preview).dcFont(size: 14).foregroundStyle(Color.dcInkSoft).lineLimit(1)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 4) {
@@ -455,33 +572,139 @@ struct DMConversationRow: View {
     }
 }
 
+/// Up to three members' avatars, overlapping (dcamp.css .dm-avs).
+struct DMAvatarStack: View {
+    let members: [Person]
+    var body: some View {
+        let shown = Array(members.prefix(3))
+        let size: CGFloat = shown.count > 1 ? 34 : 44
+        HStack(spacing: -10) {
+            ForEach(shown) { p in
+                Avatar(person: p, size: size)
+                    .overlay(Circle().stroke(Color.dcPanel, lineWidth: 2))
+            }
+        }
+        .frame(minWidth: 44, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(shown.map(\.name).joined(separator: ", "))
+        .accessibilityIdentifier("dm-avatars")
+    }
+}
+
 @MainActor
 @Observable
 final class DMThreadStore {
     var thread = DMThread()
+    /// More history before the oldest message loaded (the first load's `has_more`,
+    /// then each older page's). Polls only refresh the newest window.
+    private(set) var hasOlder = false
+    private(set) var loadingOlder = false
+    /// The last older-page load failed (shown as a "Try again" row at the top).
+    private(set) var olderFailed = false
+    /// The conversation couldn't be loaded at all.
+    var loadError: String?
     private var convoID = 0
     private let api = DcampAPI.shared
     private let realtime: RealtimeService = PollingRealtime()
 
     func start(convoID: Int) async {
+        // Coming back to this conversation (a pushed screen popped, the app came
+        // back): merge the fresh window in, keeping the history already paged in.
+        let returning = self.convoID == convoID && !thread.messages.isEmpty
         self.convoID = convoID
-        await reload()
+        do {
+            let t = try await api.dmThread(convoID: convoID)
+            if returning { apply(t) } else { thread = t; hasOlder = (t.hasMore ?? 0) != 0 }
+            loadError = nil
+        } catch {
+            if thread.messages.isEmpty { loadError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription }
+        }
         realtime.start(interval: 6) { [weak self] in await self?.pollTick() ?? false }
+        followStreaming()
     }
-    func stop() { realtime.stop() }
-    func reload() async { if let t = try? await api.dmThread(convoID: convoID) { thread = t } }
+    func stop() { realtime.stop(); streamTask?.cancel(); streamTask = nil }
+    func reload() async { if let t = try? await api.dmThread(convoID: convoID) { apply(t) } }
+
+    /// While a bot reply is being written, refresh every 0.8 s so it types itself
+    /// out (dcamp.js startStreamTimer); the normal pace resumes when it's done.
+    private var streamTask: Task<Void, Never>?
+    private var isStreaming: Bool { thread.messages.contains { ($0.streaming ?? 0) != 0 } }
+    private func followStreaming() {
+        guard streamTask == nil, isStreaming else { return }
+        streamTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(800))
+                guard let self, !Task.isCancelled else { return }
+                await self.reload()
+                if !self.isStreaming { break }
+            }
+            // A cancelled loop (stop()) leaves the handle alone: a restart may own it now.
+            if !Task.isCancelled { self?.streamTask = nil }
+        }
+    }
     /// A timed refresh: tells the server how idle we are; true when a new message came in.
     private func pollTick() async -> Bool {
         let before = thread.maxId ?? thread.messages.last?.id
         guard let t = try? await api.dmThread(convoID: convoID, idle: UserActivity.idleSeconds) else { return false }
-        thread = t
+        apply(t)
         return (t.maxId ?? t.messages.last?.id) != before
     }
+
+    /// Take a fresh newest window without dropping the history paged in above it.
+    private func apply(_ window: DMThread) {
+        let merged = Self.merge(loaded: thread.messages, window: window.messages)
+        // First fill (the first load failed) or a gap: the window is all we have.
+        if merged.dropped || thread.messages.isEmpty { hasOlder = (window.hasMore ?? 0) != 0 }
+        if !window.messages.isEmpty { loadError = nil }
+        thread = window
+        thread.messages = merged.messages
+        followStreaming()
+    }
+
+    /// The loaded messages before the new window, then the window (server order; ids
+    /// can run backwards in time, so never sort, gotcha 13). With no overlap (more
+    /// than a window's worth arrived at once) there would be a gap: keep the window only.
+    static func merge(loaded: [DMMessage], window: [DMMessage]) -> (messages: [DMMessage], dropped: Bool) {
+        let ids = Set(window.map(\.id))
+        guard let firstShared = loaded.firstIndex(where: { ids.contains($0.id) }) else {
+            return (window, !loaded.isEmpty)
+        }
+        return (Array(loaded[..<firstShared]) + window, false)
+    }
+
+    /// Page in the next older batch above the oldest message. Returns whether any came.
+    @discardableResult
+    func loadOlder() async -> Bool {
+        guard hasOlder, !loadingOlder, let oldest = thread.messages.first, let ca = oldest.createdAt else { return false }
+        loadingOlder = true
+        defer { loadingOlder = false }
+        let page: DMThread
+        do { page = try await api.dmThread(convoID: convoID, before: (ca, oldest.id)) }
+        catch { olderFailed = true; return false }
+        olderFailed = false
+        // A poll replaced the list meanwhile (more than a window arrived): this page
+        // belonged above the old top, so inserting it now would leave a gap.
+        guard thread.messages.first?.id == oldest.id else { return false }
+        hasOlder = (page.hasMore ?? 0) != 0
+        let have = Set(thread.messages.map(\.id))
+        let older = page.messages.filter { !have.contains($0.id) }
+        thread.messages.insert(contentsOf: older, at: 0)
+        return !older.isEmpty
+    }
     var sendError: String?
+    /// Set once per conversation when the server says it can't be mirrored to Basecamp.
+    var notMirroredNotice = false
+    private static var warnedNotMirrored = Set<Int>()
     func send(html: String) async -> Bool {
         guard PlainText.hasContent(html) else { return false }   // a photo-only message counts
         UserActivity.touch()
-        do { try await api.dmSend(convoID: convoID, bodyHTML: html); await reload(); return true }
+        do {
+            let native = try await api.dmSend(convoID: convoID, bodyHTML: html)
+            if native, !Self.warnedNotMirrored.contains(convoID) {
+                Self.warnedNotMirrored.insert(convoID); notMirroredNotice = true
+            }
+            await reload(); return true
+        }
         catch { sendError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription; return false }
     }
 }
@@ -490,14 +713,29 @@ struct DMThreadView: View {
     @State private var actionError: String?
     let convoID: Int
     @Environment(SessionStore.self) private var session
+    /// Open at this message (a search result), paging history in until it's loaded.
+    var focusMessage: Int? = nil
     @State private var store = DMThreadStore()
+    @State private var atTop = false         // the start of what's loaded is in view: page in older
+    @State private var flashID: Int?         // the search result, highlighted briefly
+    @State private var atBottom = true       // the newest message is in view: follow new ones
+    @State private var viewportHeight: CGFloat = 0
+    @State private var notice: String?
+    @State private var holdingPlace = false  // a page is landing above: ignore "at the top" until the reader is put back
     @State private var showInvite = false
     @State private var removing: Person?      // asked to confirm (dcamp.js "Remove <name>?")
     @State private var didInitialScroll = false
     // Owned as @State so it survives the 6s poll re-renders (see ChatView) — else a
     // fresh ComposerModel per render has a nil webView and Send reads empty → no-op.
     @State private var composerModel = ComposerModel()
+    @Environment(SessionStore.self) private var sessionStore
     private let api = DcampAPI.shared
+
+    /// Quote a whole message into the composer, as shown (translated when it is).
+    private func quote(_ m: DMMessage) {
+        let shown = (m.bodyTr?.isEmpty == false) ? m.bodyTr! : m.html
+        composerModel.insertQuote(QuoteHTML.make(shown, aid: m.sender?.id, aname: m.sender?.name, src: nil))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -507,23 +745,103 @@ struct DMThreadView: View {
                     // loops forever placing subviews (100% CPU update storm) once the
                     // thread overflows the viewport — ChatView's VStack+anchor works.
                     VStack(spacing: 10) {
-                        ForEach(store.thread.messages) { m in
-                            DMBubble(message: m, showSender: store.thread.members.count > 2).id(m.id)
+                        // Where the start of the loaded thread sits (atTop → page in older).
+                        Color.clear.frame(height: 1).background(GeometryReader { g in
+                            Color.clear.preference(key: DMTopEdgeKey.self, value: g.frame(in: .named("dmScroll")).minY)
+                        })
+                        if store.loadingOlder {
+                            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 4)
+                        } else if store.olderFailed {
+                            Button { Task { await store.loadOlder() } } label: {
+                                Label(T("Couldn’t load earlier messages. Try again"), systemImage: "arrow.clockwise")
+                                    .dcFont(size: 13).frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.plain).foregroundStyle(Color.dcAccentInk).padding(.vertical, 4)
                         }
+                        ForEach(store.thread.messages) { m in
+                            DMBubble(message: m, showSender: store.thread.members.count > 2)
+                                .contextMenu {
+                                    if sessionStore.canPost {
+                                        Button { quote(m) } label: { Label(T("Quote & reply"), systemImage: "quote.opening") }
+                                    }
+                                }
+                                .background(flashID == m.id ? Color.dcAccent.opacity(0.15) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 14))
+                                .animation(.easeOut(duration: 0.6), value: flashID)
+                                .id(m.id)
+                        }
+                        // Where the end of the thread sits in the viewport (atBottom).
+                        Color.clear.frame(height: 1).background(GeometryReader { g in
+                            Color.clear.preference(key: DMBottomEdgeKey.self, value: g.frame(in: .named("dmScroll")).minY)
+                        })
                     }
                     .padding(16)
                     .dcColumn()
                 }
+                .coordinateSpace(name: "dmScroll")
+                .background(GeometryReader { g in
+                    Color.clear.onAppear { viewportHeight = g.size.height }
+                        .onChange(of: g.size.height) { _, h in viewportHeight = h }
+                })
+                .modifier(DMScrollEdges(viewportHeight: viewportHeight, holdingPlace: holdingPlace,
+                                        atTop: $atTop, atBottom: $atBottom))
                 // Open directly at the most recent message (no visible scroll from
                 // the top); only animate to the bottom for NEW messages after that.
                 .defaultScrollAnchor(.bottom)
-                .onChange(of: store.thread.messages.count) {
+                // Follow new messages at the END only: paging history in at the top
+                // changes the count too, and must not yank the view to the bottom.
+                .onChange(of: store.thread.messages.last?.id) {
                     guard let last = store.thread.messages.last else { return }
                     if didInitialScroll {
-                        withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                        // Not while reading history or a search result: only when already
+                        // at the bottom, or for your own message (dcamp.js "stick").
+                        if atBottom || last.isMine { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
                     } else {
                         didInitialScroll = true      // first fill: already at the bottom via the anchor
                     }
+                }
+                // At the top and not already loading: page in older messages, then put
+                // the reader back on the message that was first so the view doesn't jump
+                // (dcamp.js loadOlder). Keyed on both flags so reaching the top again while
+                // a page is still landing loads the next one when it's done, instead of
+                // being missed. No scrollPosition(id:) binding: on iOS 17+ it didn't hold
+                // the place when rows were inserted above, and it overrode the correction.
+                .onChange(of: atTop && !holdingPlace) { _, ready in
+                    guard ready, store.hasOlder, !store.olderFailed, focusMessage == nil || flashID != nil,
+                          let first = store.thread.messages.first?.id else { return }
+                    holdingPlace = true
+                    Task {
+                        if await store.loadOlder() {
+                            var still = Transaction(); still.disablesAnimations = true
+                            try? await Task.sleep(for: .milliseconds(30))   // let the new rows lay out
+                            withTransaction(still) { proxy.scrollTo(first, anchor: .top) }
+                            // Let the scroll view report that it left the top before the next
+                            // page may start; else `atTop` is still true here and it cascades.
+                            try? await Task.sleep(for: .milliseconds(150))
+                        }
+                        holdingPlace = false
+                    }
+                }
+                .task(id: store.thread.messages.isEmpty) {
+                    // A search result: page back until its message is loaded, then show it.
+                    guard let target = focusMessage, !store.thread.messages.isEmpty, flashID == nil else { return }
+                    // Capped: a deleted message must not page in a whole imported history.
+                    var pages = 0
+                    while !store.thread.messages.contains(where: { $0.id == target }), store.hasOlder, pages < 50 {
+                        guard await store.loadOlder() else { break }
+                        pages += 1
+                    }
+                    guard store.thread.messages.contains(where: { $0.id == target }) else {
+                        flashID = -1
+                        notice = store.olderFailed ? T("Couldn’t load earlier messages.")
+                                                   : T("That message isn’t in this conversation any more.")
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(100))
+                    proxy.scrollTo(target, anchor: .center)
+                    flashID = target
+                    try? await Task.sleep(for: .seconds(2))
+                    flashID = -1        // done: the highlight fades; -1 also lets top-paging run
                 }
             }
             if session.canPost {
@@ -538,10 +856,39 @@ struct DMThreadView: View {
                 }
                 .padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Color.dcBg)
             }
+            // Only a Basecamp-backed conversation, and only when you're linked (dcamp.js).
+            if sessionStore.bcLinked, store.thread.bcSynced?.on == true {
+                Text(T("What you write will be cross-posted to Basecamp."))
+                    .font(.caption).foregroundStyle(Color.dcMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.bottom, 8)
+                    .background(Color.dcBg)
+                    .accessibilityIdentifier("dm-bc-note")
+            }
         }
         .background(Color.dcBg)
         .navigationTitle(store.thread.members.map(\.name).joined(separator: ", "))
         .navigationBarTitleDisplayMode(.inline)
+        .alert(T("Couldn’t load conversation"), isPresented: Binding(get: { store.loadError != nil }, set: { if !$0 { store.loadError = nil } })) {
+            Button(T("Try again")) { store.loadError = nil; Task { await store.start(convoID: convoID) } }
+            Button(T("OK"), role: .cancel) { store.loadError = nil }
+        } message: { Text(store.loadError ?? "") }
+        .overlay(alignment: .bottom) {
+            if let notice {
+                Text(notice).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
+                    .foregroundStyle(Color.dcInk).padding(12)
+                    .background(Color.dcPanel, in: Capsule()).shadow(radius: 4).padding(.bottom, 90)
+            }
+        }
+        .task(id: notice) {
+            guard notice != nil else { return }
+            do { try await Task.sleep(for: .seconds(notice?.count ?? 0 > 80 ? 6 : 3)); notice = nil } catch {}
+        }
+        .onChange(of: store.notMirroredNotice) { _, on in
+            guard on else { return }
+            store.notMirroredNotice = false
+            notice = T("dcamp cannot create new chats that are copied to basecamp. This chat will remain only in dcamp and not be synced to basecamp.")
+        }
         .alert(T("Couldn’t send"), isPresented: Binding(get: { store.sendError != nil }, set: { if !$0 { store.sendError = nil } })) {
             Button(T("OK")) { store.sendError = nil }
         } message: { Text(store.sendError ?? "") }
@@ -577,10 +924,66 @@ struct DMThreadView: View {
             }
             Button(T("Cancel"), role: .cancel) {}
         }
-        .task(id: convoID) { await store.start(convoID: convoID) }
+        .task(id: convoID) {
+            DMListView.lastOpened = convoID     // reopened next time on iPad (dcamp.js dcamp_last_dm)
+            await store.start(convoID: convoID)
+        }
         .onDisappear { store.stop() }
         .errorAlert(T("Something went wrong"), message: $actionError)
     }
+}
+
+/// Whether a DM thread is scrolled to the start of what's loaded (page in older) or
+/// to its end (follow new messages, like the web's 80 px "stick"). iOS 18+ reads the
+/// scroll geometry: there, geometry preferences from inside a ScrollView are reported
+/// once and not again while scrolling. iOS 17 uses the edge markers' preferences.
+/// Only flips the flags, so scrolling doesn't re-render the thread every frame.
+private struct DMScrollEdges: ViewModifier {
+    var viewportHeight: CGFloat
+    /// A page is landing above: on iOS 18+ keep the visible messages where they are as
+    /// rows are inserted (even mid-drag, when a programmatic scroll would be ignored).
+    var holdingPlace: Bool
+    @Binding var atTop: Bool
+    @Binding var atBottom: Bool
+
+    private struct Edges: Equatable { var top: Bool; var bottom: Bool }
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+            .defaultScrollAnchor(holdingPlace ? .bottom : .top, for: .sizeChanges)
+            .onScrollGeometryChange(for: Edges.self) { g in
+                let y = g.contentOffset.y + g.contentInsets.top
+                let visibleBottom = g.contentOffset.y + g.containerSize.height - g.contentInsets.bottom
+                return Edges(top: y < 60, bottom: visibleBottom >= g.contentSize.height - 80)
+            } action: { _, e in
+                if e.top != atTop { atTop = e.top }
+                if e.bottom != atBottom { atBottom = e.bottom }
+            }
+        } else {
+            content
+                .onPreferenceChange(DMTopEdgeKey.self) { y in
+                    let near = y > -60
+                    if near != atTop { atTop = near }
+                }
+                .onPreferenceChange(DMBottomEdgeKey.self) { y in
+                    let near = y <= viewportHeight + 80
+                    if near != atBottom { atBottom = near }
+                }
+        }
+    }
+}
+
+/// The y of the start of a DM thread in its scroll view's coordinate space.
+private struct DMTopEdgeKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+/// The y of the end of a DM thread in its scroll view's coordinate space.
+private struct DMBottomEdgeKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 /// iMessage-style DM bubble (own = blue/right, others = grey/left), matching the
@@ -618,6 +1021,9 @@ struct DMBubble: View {
                 .dcFont(size: 15)
                 .foregroundStyle(message.isMine ? Color.white : Color.dcInk)
                 .environment(\.dcLinkOverride, message.isMine ? Color.white : nil)   // blue links vanish on the blue bubble
+            if (message.streaming ?? 0) != 0 {
+                StreamingCaret().foregroundStyle(message.isMine ? Color.white : Color.dcInk)
+            }
             Text(RelativeTime.string(message.createdAt))
                 .dcFont(size: 11)
                 .foregroundStyle(message.isMine ? Color.white.opacity(0.75) : Color.dcMuted)

@@ -5,7 +5,7 @@ struct PersonRef: Identifiable { let id: Int }
 
 /// Navigation destinations for the single-column stack (mirrors the web app,
 /// which is one centered column with a persistent top bar — not master/detail).
-enum Dest: Hashable { case board(Int), thread(Int), comment(Int, Int), chat, chatAt(Int), dms, dm(Int), search, find, bookmarks, reactions }
+enum Dest: Hashable { case board(Int), thread(Int), comment(Int, Int), chat, chatAt(Int), dms, dm(Int), dmAt(Int, Int), search, find, bookmarks, reactions }
 
 /// App shell: a `NavigationStack` over the warm-paper forums home, matching the
 /// dcamp web layout. Notifications + account live in the top bar.
@@ -97,7 +97,7 @@ struct MainView: View {
         .onReceive(NotificationCenter.default.publisher(for: .dcampOpenRoute)) { note in
             let route = note.userInfo?["route"] as? String
             if let d = DcampRoute.topicDest(route) { path.append(d) }
-            else if let id = DcampRoute.dmID(from: route) { path.append(.dm(id)) }
+            else if let dest = DcampRoute.dmDest(from: route) { path.append(dest) }
             else if let id = DcampRoute.personID(from: route) { router.personID = id }
             else if DcampRoute.isChat(route) { router.open(route: route) }
         }
@@ -138,6 +138,7 @@ struct MainView: View {
         case .chatAt(let line): ChatView(focusLine: line).id(line)
         case .dms: DMListView(path: $path)
         case .dm(let id): DMThreadView(convoID: id).id(id)
+        case .dmAt(let id, let message): DMThreadView(convoID: id, focusMessage: message).id("\(id):\(message)")
         case .search: SearchView(path: $path)
         case .find: FindForumsView()
         case .bookmarks: BookmarksView(onOpen: openBookmark)
@@ -197,7 +198,7 @@ struct MainView: View {
         if route.hasSuffix("/bookmarks") { openBookmarks(); return }
         if route.hasSuffix("/reactions") { path.append(.reactions); return }
         if let d = DcampRoute.topicDest(route) { path.append(d) }
-        else if let id = DcampRoute.dmID(from: route) { path.append(.dm(id)) }
+        else if let dest = DcampRoute.dmDest(from: route) { path.append(dest) }
         else if let id = DcampRoute.personID(from: route) { router.personID = id }
         else if DcampRoute.isChat(route) || route.contains("/chat") {
             let line = DcampRoute.chatLineID(from: route)
@@ -224,6 +225,11 @@ struct MainView: View {
             else if screen == "dm-people" { path = [.dm(21)] }
             else if screen == "dm-derek" { path = [.dm(22)] }
             else if screen == "reactions" { path = [.reactions] }
+            else if screen == "dm" { path = [.dm(7)] }
+            else if screen == "dm-search" { path = [.dmAt(7, 5)] }
+            else if screen == "search" { path = [.search] }
+            else if screen == "chat" { path = [.chat] }
+            else if screen == "dms" { path = [.dms] }
             else if screen == "anchored-navigation" {
                 router.threadSiblings = [100, 101]
                 path = [.comment(100, 12)]
@@ -264,7 +270,7 @@ struct MainView: View {
         if let route = PushManager.shared.pendingRoute {
             PushManager.shared.pendingRoute = nil
             if let d = DcampRoute.topicDest(route) { path.append(d) }
-            else if let id = DcampRoute.dmID(from: route) { path.append(.dm(id)) }
+            else if let dest = DcampRoute.dmDest(from: route) { path.append(dest) }
             else if let id = DcampRoute.personID(from: route) { router.personID = id }
             else if DcampRoute.isChat(route) { router.open(route: route) }
         }

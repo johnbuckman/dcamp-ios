@@ -499,21 +499,7 @@ struct ThreadDetailView: View {
     /// attribution line (author mention + source link) then a blockquote of the plain-text
     /// selection — mirroring dcamp.js insertQuote.
     private func quote(_ html: String, aid: Int?, aname: String?, src: String?) {
-        func esc(_ s: String) -> String {
-            s.replacingOccurrences(of: "&", with: "&amp;")
-                .replacingOccurrences(of: "<", with: "&lt;")
-                .replacingOccurrences(of: ">", with: "&gt;")
-                .replacingOccurrences(of: "\"", with: "&quot;")
-                .replacingOccurrences(of: "'", with: "&#39;")
-        }
-        let body = "<blockquote>" + esc(PlainText.strip(html))
-            .replacingOccurrences(of: "\n+", with: "<br>", options: .regularExpression) + "</blockquote>"
-        var out = body
-        if let aid, let aname, !aname.isEmpty {
-            let wrote = (src?.isEmpty == false) ? "<a href=\"\(esc(src!))\">\(esc(T("wrote"))):</a>" : "\(esc(T("wrote"))):"
-            out = "<a href=\"#/p/\(aid)\">@\(esc(aname))</a> \(wrote)<br>" + body
-        }
-        composerModel.insertQuote(out)
+        composerModel.insertQuote(QuoteHTML.make(html, aid: aid, aname: aname, src: src))
         scrollTick += 1
     }
     private func setStatus(_ token: String, for m: MessageDetail) {
