@@ -6,9 +6,16 @@ import Foundation
 /// unread first, then topic id; a "<latest_at>,<mid>" cursor; read positions that only
 /// move forward; opening a topic (`message`) marks it read.
 ///
-/// `DCAMP_NEW_TEST`: populated (default) | empty | error (the list fails) |
+/// `DCAMP_NEW_TEST`: populated (default) | empty | error (the list, the bell and the DM
+/// list all fail) | topics-error (only the topic list fails) |
 /// read-error (marks fail) | late (a reply lands on topic 101 just before the first mark) |
 /// many (236 topics, for a three-digit count).
+///
+/// It also serves the bell (`activity_feed` / `activity_read`) and the DM list's unread
+/// counts (`dm_conversations`, read by `dm_thread` or `mark_read`), so New can merge in
+/// mentions and DMs: an unread mention in topic 100 (folded into its row), one in the
+/// Chat Room (its own row), a read mention and an unread reply (both left out), and
+/// group DM 8 with 2 unread. `empty` has none of them.
 actor NewForYouFixtureServer {
     static let shared = NewForYouFixtureServer()
 
@@ -31,6 +38,14 @@ actor NewForYouFixtureServer {
     private var lateReplyPending: Bool
     /// The last `new_for_you_read` form (for tests that check what was sent).
     private(set) var lastRead: [String: String]?
+    /// The bell: (notif id, kind, route, subject, preview, actor, created_at); read ids.
+    private var feed: [ActivityItem] = []
+    private var feedRead: Set<String> = []
+    /// The last `activity_read` ids (for tests).
+    private(set) var lastActivityRead: String?
+    /// DM conversation → unread messages.
+    private var dmUnread: [Int: Int] = [:]
+    private let dmLastAt: Int
 
     init(mode: String = ProcessInfo.processInfo.environment["DCAMP_NEW_TEST"] ?? "populated",
          latency: Duration = .milliseconds(200)) {
@@ -61,6 +76,21 @@ actor NewForYouFixtureServer {
         }
         topics = mode == "empty" ? [] : t
         lateReplyPending = mode == "late"
+        dmLastAt = now - 1200
+        if mode != "empty" {
+            feed = [
+                ActivityItem(kind: "mention", subject: "Chat Room", route: "#/chat?m=3", createdAt: now - 900,
+                             preview: "@Fixture are you coming to the meetup?", read: 0, more: 0, ids: "9002", actor: other),
+                ActivityItem(kind: "mention", subject: "Grinder settings for light roasts", route: "#/message/100?c=38",
+                             createdAt: now - 1900, preview: "@Fixture can you try 18 clicks?", read: 0, more: 0,
+                             ids: "9001", actor: third),
+                ActivityItem(kind: "comment_followed", subject: "Leaking steam wand", route: "#/message/300",
+                             createdAt: now - 3600, preview: "A reply.", read: 0, more: 0, ids: "9003", actor: other),
+                ActivityItem(kind: "mention", subject: "Old topic", route: "#/message/77", createdAt: now - 90_000,
+                             preview: "@Fixture old news", read: 1, more: 0, ids: "9004", actor: other),
+            ]
+            dmUnread = [8: 2]
+        }
     }
 
     private var visible: [Topic] {
@@ -72,8 +102,28 @@ actor NewForYouFixtureServer {
         try await Task.sleep(for: latency)     // like a real round trip
         switch action {
         case "new_for_you":
-            if mode == "error" { throw failure() }
+            if mode == "error" || mode == "topics-error" { throw failure() }
             return try list(params)
+        case "activity_feed":
+            if mode == "error" { throw failure() }
+            let items = feed.map { var i = $0; if feedRead.contains(i.ids ?? "") { i.read = 1 }; return i }
+            return try encode(ActivityFeedResult(ok: true, items: items, unread: items.filter { !$0.isRead }.count))
+        case "activity_read":
+            if mode == "read-error" { throw failure() }
+            let ids = params["ids"] ?? ""
+            lastActivityRead = ids
+            if ids.isEmpty { feedRead.formUnion(feed.compactMap(\.ids)) }   // the whole bell
+            else { feedRead.formUnion(ids.split(separator: ",").map(String.init)) }
+            return Data(#"{"ok":true}"#.utf8)
+        case "dm_conversations":
+            if mode == "error" { throw failure() }
+            return dmConversations()
+        case "dm_thread":
+            dmOpened(Int(params["id"] ?? "") ?? 0)
+            return Data(#"{"ok":true,"id":8,"members":[],"messages":[],"has_more":0,"max_id":90}"#.utf8)
+        case "mark_read":
+            markReadScope(params["scope"] ?? "all")
+            return Data(#"{"ok":true}"#.utf8)
         case "new_for_you_read":
             if mode == "read-error" { throw failure() }
             lastRead = params
@@ -92,6 +142,28 @@ actor NewForYouFixtureServer {
         default:
             throw failure()
         }
+    }
+
+    /// A conversation was read (`dm_thread`).
+    func dmOpened(_ id: Int) { dmUnread[id] = nil }
+
+    /// `mark_read`: all (every forum, chat, DMs, the bell) or dm.
+    func markReadScope(_ scope: String) {
+        if scope == "all" || scope == "dm" { dmUnread = [:] }
+        if scope == "all" { feedRead.formUnion(feed.compactMap(\.ids)) }
+    }
+
+    /// The DM list in the server's shape: a translated 1:1 and a group of four (unread
+    /// from `dmUnread`).
+    func dmConversations() -> Data {
+        let unread8 = dmUnread[8] ?? 0
+        return Data(##"{"ok":true,"has_more":0,"conversations":[{"id":7,"last_at":1790006000,"last":"<p>Bonjour à tous</p>","last_tr":"Hello everyone","last_id":100,"unread":0,"members":[{"id":-6,"name":"Other member","initials":"OM","avatar_color":"#2563eb"}]},{"id":8,"last_at":\##(dmLastAt),"last":"<p>Group plans</p>","last_tr":"","last_id":90,"unread":\##(unread8),"members":[{"id":-6,"name":"Other member","initials":"OM","avatar_color":"#2563eb"},{"id":-7,"name":"Third person","initials":"TP","avatar_color":"#b45309"},{"id":-8,"name":"Fourth person","initials":"FP","avatar_color":"#0f9c7c"},{"id":-9,"name":"Fifth person","initials":"FI","avatar_color":"#7c3aed"}]}]}"##.utf8)
+    }
+
+    private func encode<T: Encodable>(_ v: T) throws -> Data {
+        let e = JSONEncoder()
+        e.keyEncodingStrategy = .convertToSnakeCase
+        return try e.encode(v)
     }
 
     /// The `message` action records a visit: the whole topic is read.

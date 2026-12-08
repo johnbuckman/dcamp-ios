@@ -152,7 +152,7 @@ struct MainView: View {
         case .search: SearchView(path: $path)
         case .find: FindForumsView()
         case .bookmarks: BookmarksView(onOpen: openBookmark)
-        case .newForYou: NewForYouView(store: newStore, path: $path)
+        case .newForYou: NewForYouView(store: newStore, path: $path, openRoute: openRoute)
         case .reactions: ReactionsView(onOpen: openRoute) { Task { await notifStore.refreshUnread() } }
         }
     }
@@ -315,6 +315,7 @@ private struct DcampChrome: ViewModifier {
                         do { try await newStore.markEverything() } catch { newFailed = error.localizedDescription }
                         await DcampAPI.shared.markEverythingRead(forumIDs: session.boards.map(\.id))
                         if let newFailed { markAllError = newFailed }
+                        await newStore.refreshCount()            // its mentions and DMs went too
                         await session.refresh()
                         await notifStore.refreshUnread()
                         NotificationCenter.default.post(name: .dcampMarkedAllRead, object: nil)

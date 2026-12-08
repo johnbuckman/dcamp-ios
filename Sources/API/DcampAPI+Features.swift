@@ -295,6 +295,20 @@ extension DcampAPI {
 
     // MARK: - New for you
 
+    /// Mark these bell notifications read (`activity_read`), throwing on failure. Never
+    /// called with no ids: an empty `ids` marks the WHOLE bell read.
+    func activityReadIDs(_ ids: [String]) async throws {
+        let csv = ids.filter { !$0.isEmpty }.joined(separator: ",")
+        guard !csv.isEmpty else { return }
+        _ = try await rawData("activity_read", ["ids": csv])
+    }
+
+    /// Mark one DM conversation read without showing it: a one-message read moves its
+    /// read marker, as `markAllDMsRead` does on servers without `mark_read`.
+    func dmMarkRead(convoID: Int) async throws {
+        _ = try await dmThread(convoID: convoID, limit: 1)
+    }
+
     /// Topics with unread posts, newest unread first. Read-only on the server: it never
     /// records a visit or marks anything read.
     func newForYou(limit: Int = 50, before: String? = nil) async throws -> NewForYouPage {

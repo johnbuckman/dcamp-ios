@@ -1,20 +1,30 @@
 import Foundation
 
-/// State behind the home "New" pill and the New page (`new_for_you`): the loaded
-/// rows, the paging cursor, the list's snapshot, the topic count, topics opened from
-/// the page, and row marks held for undo.
+/// State behind the home "New" pill and the New page: topics with unread posts
+/// (`new_for_you`), unread mentions of you (the bell's `activity_feed`) and DM
+/// conversations with unread messages (`dm_conversations`), merged newest first. It
+/// keeps the paging cursor, the topic list's snapshot, the count, rows opened from the
+/// page, and row marks held for undo.
 ///
-/// The server's read positions only move forward, so a row marked read is HELD here
-/// (hidden, undoable) and sent in one batch when the page goes away (back to home, or
-/// into a topic), before a refresh or Mark all read, or when the app goes to the
-/// background. A held mark that never reaches the server just leaves that topic unread.
+/// The server's topic read positions only move forward, so a row marked read is HELD
+/// here (hidden, undoable) and sent in one batch when the page goes away (back to home,
+/// or into a topic), before a refresh or Mark all read, or when the app goes to the
+/// background. A held mark that never reaches the server just leaves that row unread.
 @MainActor
 @Observable
 final class NewForYouStore {
     static let pageSize = 30
+    /// The bell window searched for unread mentions (the server's cap).
+    static let feedLimit = 200
+    /// DM conversations searched for unread messages, most recent first.
+    static let dmLimit = 50
 
-    /// Loaded rows in the server's order (newest unread first), held ones included.
+    /// Loaded topic rows in the server's order (newest unread first), held ones included.
     private(set) var rows: [NewForYouItem] = []
+    /// Unread mentions of you, from the bell.
+    private(set) var mentions: [ActivityItem] = []
+    /// DM conversations with unread messages.
+    private(set) var dms: [DMConversation] = []
     private(set) var cursor: String?
     /// The first page's snapshot: Mark all read goes only this far. Later pages hold
     /// older rows, so it covers them too, and a reply posted after it stays unread.
@@ -26,18 +36,21 @@ final class NewForYouStore {
     private(set) var loaded = false
     /// Why the list couldn't load or refresh (shown with Retry, never as "caught up").
     private(set) var loadError: String?
-    /// A mark that failed to reach the server; the view shows it once and clears it.
+    /// A mark that failed to reach the server; MainView shows it once and clears it.
     var actionError: String?
     /// Rows marked read on the page and not yet sent, oldest first.
-    private(set) var held: [NewForYouItem] = []
-    /// Marks being sent right now: still hidden and counted out until the answer.
-    private(set) var inFlight: Set<Int> = []
+    private(set) var held: [NewForYouEntry] = []
+    /// Marks being sent right now (row ids): still hidden and counted out until the answer.
+    private(set) var inFlight: Set<String> = []
     /// Bumped by each first-page load and Mark all read; an older answer is dropped.
     private var generation = 0
-    /// Topics opened from the page, with the `latest_at` their row showed. Opening one
-    /// marks it read, so it stays out of the list on the way back even if the server
-    /// hasn't caught up yet, until a newer reply lands on it.
-    private(set) var opened: [Int: Int] = [:]
+    /// Rows opened from the page (row id → the time the row showed). Opening one reads
+    /// it, so it stays out of the list on the way back even if the server hasn't caught
+    /// up yet, until something newer lands on it.
+    private(set) var opened: [String: Int] = [:]
+    /// Topics New listed at the last count, so the pill can tell which mentions are in
+    /// a listed topic (and so not counted twice) before the page has loaded them.
+    private var countedTopicMids: Set<Int> = []
 
     /// Each mark is its own undo group ("Undo Mark Read"); the page's first-responder
     /// view hands this to shake-to-undo and the Mac's Edit ▸ Undo.
@@ -51,31 +64,97 @@ final class NewForYouStore {
 
     init(api: DcampAPI = .shared) { self.api = api }
 
-    /// Rows to show: the loaded ones minus held and in-flight marks and topics just opened.
+    // MARK: - What shows
+
+    /// Every row in order, before hiding: topics in the server's order, with each
+    /// mention in a loaded topic folded into it, and other mentions and DMs merged in
+    /// by time. While a topic page is still unloaded, mentions and DMs older than the
+    /// last loaded topic wait for Load more, so the order stays true. (A mention's
+    /// topic, if New lists it, is never older than the mention, so it is loaded too.)
+    var entries: [NewForYouEntry] {
+        let loadedMids = Set(rows.map(\.mid))
+        var folded: [Int: [ActivityItem]] = [:]
+        var loose: [ActivityItem] = []
+        for m in mentions {
+            if let mid = DcampRoute.messageID(from: m.route), loadedMids.contains(mid) {
+                folded[mid, default: []].append(m)
+            } else {
+                loose.append(m)
+            }
+        }
+        let floor = canLoadMore ? (rows.last?.latestAt ?? .max) : .min
+        let extras = (loose.map(NewForYouEntry.mention) + dms.map(NewForYouEntry.dm))
+            .filter { $0.time >= floor }
+            .sorted { $0.time > $1.time }
+        var out: [NewForYouEntry] = []
+        var i = 0
+        for t in rows {
+            while i < extras.count, extras[i].time > t.latestAt { out.append(extras[i]); i += 1 }
+            out.append(.topic(t, mentions: folded[t.mid] ?? []))
+        }
+        out += extras[i...]
+        return out
+    }
+
+    /// Rows to show: all but held, in-flight and just-opened ones.
+    var visibleEntries: [NewForYouEntry] { entries.filter { !isHidden($0) } }
+
+    /// The topic rows that show.
     var visibleRows: [NewForYouItem] {
-        let hidden = Set(held.map(\.mid)).union(inFlight)
-        return rows.filter { !hidden.contains($0.mid) && !isOpened($0) }
+        rows.filter { !isHidden(.topic($0, mentions: [])) }
     }
 
-    /// The pill's number: topics with unread posts, less the ones marked or opened here
-    /// that the server still counts.
+    /// The pill's number: topics with unread posts, plus mentions outside them, plus
+    /// DM conversations with unread messages, less the ones marked or opened here.
     var count: Int {
-        max((serverTotal ?? 0) - held.count - inFlight.count - rows.filter(isOpened).count, 0)
+        let listed = countedTopicMids.union(rows.map(\.mid))
+        let topics = max((serverTotal ?? 0) - rows.filter { isHidden(.topic($0, mentions: [])) }.count, 0)
+        let looseMentions = mentions.filter { m in
+            !(DcampRoute.messageID(from: m.route).map(listed.contains) ?? false) && !isHidden(.mention(m))
+        }.count
+        return topics + looseMentions + dms.filter { !isHidden(.dm($0)) }.count
     }
 
-    private func isOpened(_ item: NewForYouItem) -> Bool {
-        opened[item.mid].map { item.latestAt <= $0 } ?? false
-    }
     var canLoadMore: Bool { cursor != nil }
     /// Nothing left to show: loaded, no rows, no further page, no error.
-    var isCaughtUp: Bool { loaded && loadError == nil && visibleRows.isEmpty && !canLoadMore }
+    var isCaughtUp: Bool { loaded && loadError == nil && visibleEntries.isEmpty && !canLoadMore }
+
+    private func isHidden(_ e: NewForYouEntry) -> Bool {
+        held.contains { $0.id == e.id } || inFlight.contains(e.id) || (opened[e.id].map { e.time <= $0 } ?? false)
+    }
 
     // MARK: - Loading
 
-    /// The pill's count, from a one-row page. A failure keeps the last count.
+    /// Mentions and DMs, fetched together. A part that fails is left as it was, and
+    /// its error is returned.
+    private func loadExtras() async -> String? {
+        let api = api
+        async let feed: Result<ActivityFeedResult, Error> = {
+            do { return .success(try await api.activityFeed(limit: Self.feedLimit)) } catch { return .failure(error) }
+        }()
+        async let convos: Result<DcampAPI.DMConversationsPage, Error> = {
+            do { return .success(try await api.dmConversations(offset: 0, limit: Self.dmLimit)) } catch { return .failure(error) }
+        }()
+        var failure: String?
+        switch await feed {
+        case .success(let f): mentions = f.items.filter { $0.kind == "mention" && !$0.isRead }
+        case .failure(let e): failure = e.localizedDescription
+        }
+        switch await convos {
+        case .success(let c): dms = c.conversations.filter { $0.unreadCount > 0 }
+        case .failure(let e): failure = failure ?? e.localizedDescription
+        }
+        return failure
+    }
+
+    /// The pill's count. Topics come from a one-row page, or from up to 200 rows when
+    /// there are mentions to match against them. A failure keeps the last count.
     func refreshCount() async {
-        guard let page = try? await api.newForYou(limit: 1) else { return }
+        _ = await loadExtras()
+        let limit = mentions.isEmpty ? 1 : 200
+        guard let page = try? await api.newForYou(limit: limit) else { return }
         serverTotal = page.totalTopics ?? 0
+        if limit > 1 { countedTopicMids = Set(page.items.map(\.mid)) }
     }
 
     /// First page (open, pull to refresh, Retry). Held marks go out first, so the
@@ -86,24 +165,33 @@ final class NewForYouStore {
         let gen = generation
         loading = true
         defer { if gen == generation { loading = false } }
+        async let extrasFailure = loadExtras()
         do {
             let page = try await api.newForYou(limit: Self.pageSize)
+            let extras = await extrasFailure
             guard gen == generation else { return }     // a newer load or Mark all read won
             opened = [:]
             rows = page.items
             cursor = page.nextCursor
             snapshot = page.snapshot
             serverTotal = page.totalTopics ?? page.items.count
-            loadError = nil
+            loadError = extras
             loaded = true
         } catch {
+            _ = await extrasFailure
             if gen == generation { loadError = error.localizedDescription }
         }
     }
 
-    /// A topic is being opened from the page (which marks it read on the server).
-    func noteOpened(_ item: NewForYouItem) {
-        opened[item.mid] = max(opened[item.mid] ?? 0, item.latestAt)
+    /// A row is being opened from the page. Opening a topic or DM reads it on the
+    /// server; a mention is cleared in the bell here, as the web's bell does on a click.
+    func noteOpened(_ e: NewForYouEntry) {
+        opened[e.id] = max(opened[e.id] ?? 0, e.time)
+        let ids = e.mentionIDs
+        guard !ids.isEmpty else { return }
+        mentions.removeAll { ids.contains($0.ids ?? "") }
+        let api = api
+        Task { try? await api.activityReadIDs(ids) }   // like the web bell: best effort
     }
 
     /// Back on the page from a topic: re-read as many rows as are loaded (up to the
@@ -112,20 +200,24 @@ final class NewForYouStore {
         guard loaded, !loading, !loadingMore else { return }
         await flush()
         let gen = generation
+        async let extrasFailure = loadExtras()
         do {
             let page = try await api.newForYou(limit: min(max(Self.pageSize, rows.count), 200))
+            let extras = await extrasFailure
             guard gen == generation else { return }
             rows = page.items
             cursor = page.nextCursor
             snapshot = page.snapshot
             serverTotal = page.totalTopics ?? page.items.count
-            loadError = nil
+            loadError = extras
         } catch {
+            _ = await extrasFailure
             if gen == generation { loadError = error.localizedDescription }   // keeps the rows, offers Retry
         }
     }
 
-    /// The next page, after the last row loaded. A row already shown is never repeated.
+    /// The next page of topics, after the last row loaded. A row already shown is never
+    /// repeated.
     func loadMore() async {
         guard let cursor, !loadingMore, !loading else { return }
         let gen = generation
@@ -147,47 +239,73 @@ final class NewForYouStore {
     // MARK: - Marking read
 
     /// Hide a row and hold its mark until the next flush. Undoable.
-    func mark(_ item: NewForYouItem) {
-        guard !held.contains(where: { $0.mid == item.mid }), !inFlight.contains(item.mid) else { return }
-        held.append(item)
+    func mark(_ e: NewForYouEntry) {
+        guard !held.contains(where: { $0.id == e.id }), !inFlight.contains(e.id) else { return }
+        held.append(e)
         undoManager.beginUndoGrouping()
         undoManager.registerUndo(withTarget: self) { store in
-            MainActor.assumeIsolated { store.unmark(item) }
+            MainActor.assumeIsolated { store.unmark(e) }
         }
         undoManager.setActionName(T("Mark Read"))
         undoManager.endUndoGrouping()
     }
 
-    /// Bring a held row back (undo). Nothing about it was sent.
-    func unmark(_ item: NewForYouItem) {
-        held.removeAll { $0.mid == item.mid }
+    /// Mark a topic row, with any mentions folded into it.
+    func mark(_ item: NewForYouItem) {
+        mark(entries.first { $0.id == "t\(item.mid)" } ?? .topic(item, mentions: []))
     }
 
-    /// Send held marks in one request, each up to the `latest_at` its row showed.
-    /// Undo can't take them back after this; the rows stay hidden while it's sent. On
-    /// failure the rows show again (still unread on the server), `actionError` says so,
-    /// and the error is returned.
+    /// Bring a held row back (undo). Nothing about it was sent.
+    func unmark(_ e: NewForYouEntry) {
+        held.removeAll { $0.id == e.id }
+    }
+
+    /// Send held marks: topics in one request, each up to the `latest_at` its row
+    /// showed; their mentions and mention rows in one bell request; each DM by a
+    /// one-message read. Undo can't take them back after this; the rows stay hidden
+    /// while they're sent. A part that fails shows its rows again (still unread on the
+    /// server), sets `actionError`, and the error is returned.
     @discardableResult
     func flush() async -> String? {
         guard !held.isEmpty else { return nil }
         let batch = held
-        let mids = Set(batch.map(\.mid))
-        held.removeAll { mids.contains($0.mid) }
-        inFlight.formUnion(mids)
+        let ids = Set(batch.map(\.id))
+        held.removeAll { ids.contains($0.id) }
+        inFlight.formUnion(ids)
         undoManager.removeAllActions()
-        defer { inFlight.subtract(mids) }
-        do {
-            try await api.newForYouRead(batch)
-            rows.removeAll { mids.contains($0.mid) }
-            if let t = serverTotal { serverTotal = max(t - batch.count, 0) }
-            return nil
-        } catch {
-            actionError = error.localizedDescription
-            return actionError
+        defer { inFlight.subtract(ids) }
+        var failure: String?
+
+        let topics = batch.compactMap { e -> NewForYouItem? in
+            if case .topic(let t, _) = e { return t } else { return nil }
         }
+        if !topics.isEmpty {
+            do {
+                try await api.newForYouRead(topics)
+                let mids = Set(topics.map(\.mid))
+                rows.removeAll { mids.contains($0.mid) }
+                if let t = serverTotal { serverTotal = max(t - topics.count, 0) }
+            } catch { failure = error.localizedDescription }
+        }
+        let mentionIDs = batch.flatMap(\.mentionIDs)
+        if !mentionIDs.isEmpty {
+            do {
+                try await api.activityReadIDs(mentionIDs)
+                mentions.removeAll { mentionIDs.contains($0.ids ?? "") }
+            } catch { failure = failure ?? error.localizedDescription }
+        }
+        for case .dm(let d) in batch {
+            do {
+                try await api.dmMarkRead(convoID: d.id)
+                dms.removeAll { $0.id == d.id }
+            } catch { failure = failure ?? error.localizedDescription }
+        }
+        if let failure { actionError = failure }
+        return failure
     }
 
-    /// The page's Mark all read: everything up to the first page's snapshot.
+    /// The page's Mark all read: topics up to the first page's snapshot, every unread
+    /// mention found, and every DM listed.
     func markAll() async {
         await flush()
         guard let snapshot else { return }
@@ -198,13 +316,23 @@ final class NewForYouStore {
             rows = []
             cursor = nil
             serverTotal = 0
+            let ids = mentions.compactMap(\.ids)
+            if !ids.isEmpty {
+                try await api.activityReadIDs(ids)
+                mentions = []
+            }
+            for d in dms {
+                try await api.dmMarkRead(convoID: d.id)
+                dms.removeAll { $0.id == d.id }
+            }
         } catch {
             actionError = error.localizedDescription
         }
     }
 
-    /// The avatar menu's Mark everything as read: a fresh snapshot, then everything up
-    /// to it. Throws so the caller can say the New part failed.
+    /// The avatar menu's Mark everything as read: a fresh snapshot, then every topic up
+    /// to it. (That menu clears the bell and DMs itself, with `mark_read`, then
+    /// re-reads the count.) Throws so the caller can say the New part failed.
     func markEverything() async throws {
         if let failed = await flush() {
             actionError = nil                            // the caller reports it
@@ -219,7 +347,6 @@ final class NewForYouStore {
         rows = []
         cursor = nil
         serverTotal = 0
-        await refreshCount()
     }
 
     /// The page went away (back to home, or into a topic): send held marks, then re-read the count.

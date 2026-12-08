@@ -190,7 +190,7 @@ pass with the `SIMCTL_CHILD_` prefix:
 | `DCAMP_SHOT_SCREEN` = `board｜thread｜shortthread｜chat｜dms｜dm｜settings｜notifs｜ipadsummary` (`DCAMP_SHOT_THREAD=<id>` picks the thread, `DCAMP_SHOT_BOARD=<id>` the forum; Blog = 5, Docs = 6) | jump straight to a screen **and skip the push prompt** |
 | `DCAMP_SHOT_QUERY=<q>` (+ `DCAMP_SHOT_MORE=1`) | with `DCAMP_SHOT_SCREEN=search`: pre-fill the search query (sim text input doesn't register); `_MORE` expands the "Show N more results…" tail after 3s |
 | `DCAMP_BOOKMARKS_TEST=populated` + `DCAMP_BOOKMARKS_SCREEN` = `home｜bookmarks｜thread｜anchored-navigation｜dm｜dm-search｜search` | offline fixture (`BookmarkFixture.swift`, DEBUG only): signs in a test member and serves bookmarks, a thread, a 100-message DM (paged 40 at a time) and one DM search hit, with no server; `dm-search` opens that DM at message 5 |
-| `DCAMP_NEW_TEST` = `populated｜empty｜error｜read-error｜late｜many` (with `DCAMP_BOOKMARKS_TEST=populated`; `DCAMP_BOOKMARKS_SCREEN=new` opens the New page) | offline `new_for_you` / `new_for_you_read` (`NewForYouFixture.swift`): 36 topics over two pages with a same-second tie at the page break, forward-only read positions, and opening a topic marks it read. `error` fails the list, `read-error` fails marks, `late` lands a reply on topic 101 just before the first mark (it must stay unread), `many` makes 236 topics (a three-digit count) |
+| `DCAMP_NEW_TEST` = `populated｜empty｜error｜topics-error｜read-error｜late｜many` (with `DCAMP_BOOKMARKS_TEST=populated`; `DCAMP_BOOKMARKS_SCREEN=new` opens the New page) | offline `new_for_you` / `new_for_you_read` (`NewForYouFixture.swift`): 36 topics over two pages with a same-second tie at the page break, forward-only read positions, and opening a topic marks it read. `error` fails the list, bell and DM list, `topics-error` only the list, `read-error` fails marks, `late` lands a reply on topic 101 just before the first mark (it must stay unread), `many` makes 236 topics (a three-digit count). It also serves `activity_feed`/`activity_read` (mentions in topic 100 and the Chat Room) and `dm_conversations`/`mark_read` (group DM 8 with 2 unread), with read state |
 
 ```bash
 env SIMCTL_CHILD_DCAMP_SMOKE_EMAIL="$TEST_EMAIL" \
@@ -283,8 +283,11 @@ bot replies; coffee-cup app icon.
   idle > 300 (`dcamp_dm_thread_json`, /d lib/dcamp_app.tcl 1.201).
 - **New for you (#11)**: a "New" pill on home (beside the window picker on a phone, after Recent
   activity on iPad/Mac; red count = `new_for_you` `total_topics`) pushes `Dest.newForYou`
-  (`NewForYouView`, a full page like a forum), one row per topic with unread posts. Back from a
-  topic re-reads the list in place with that topic gone, so members work down it. The server read
+  (`NewForYouView`, a full page like a forum), one row per topic with unread posts, merged with
+  unread mentions (bell `activity_feed`, kind `mention`; one in a listed topic only badges that
+  topic's row) and DM conversations with `unread` > 0. Back from a row re-reads the list in place
+  with that row gone, so members work down it. Mentions are read with `activity_read ids=` —
+  NEVER empty ids, which clears the whole bell; a DM by a one-message `dm_thread`. The server read
   state is shared (web/Android) and only moves forward, so a swipe / context-menu "Mark read" is
   HELD in `NewForYouStore` (hidden, undoable) and sent as `new_for_you_read items=<mid>:<latest_at>`
   when the page goes away (home or into a topic), before refresh / Mark all read, or on background. Undo: `UndoResponder`

@@ -1,21 +1,24 @@
 import SwiftUI
 
 /// The New page (johnbuckman/dcamp-ios#11), pushed like a forum: one row per topic
-/// with unread posts, newest unread first, each with its unread count. Tapping a row
-/// opens the topic at its first unread reply; Back comes here again with that topic
-/// gone and the list re-read, so you can work down it. Swipe or the row's menu marks a
+/// with unread posts (marked when it mentions you), per other unread mention, and per
+/// DM conversation with unread messages, newest first, each with its unread count.
+/// Tapping a row opens it (a topic at its first unread reply); Back comes here again
+/// with that row gone and the list re-read, so you can work down it. Swipe or the row's menu marks a
 /// row read without opening it (held until you leave the page, so shake or ⌘Z can
 /// undo it).
 struct NewForYouView: View {
     let store: NewForYouStore
     @Binding var path: [Dest]
+    /// Opens a mention's route (a topic, or the Chat Room).
+    var openRoute: (String) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var reclaimFocus = 0
     /// The first appearance loads from the top; a return from a topic re-reads in place.
     @State private var visited = false
 
-    private var rows: [NewForYouItem] { store.visibleRows }
+    private var rows: [NewForYouEntry] { store.visibleEntries }
 
     var body: some View {
         Group {
@@ -103,7 +106,7 @@ struct NewForYouView: View {
             }
         } else if store.isCaughtUp && !store.loading {
             ContentUnavailableView(T("You’re all caught up"), systemImage: "checkmark.circle",
-                                   description: Text(T("Topics with posts you haven't read will appear here.")))
+                                   description: Text(T("Unread topics, mentions and messages will appear here.")))
         } else {
             ProgressView()
         }
@@ -117,17 +120,19 @@ struct NewForYouView: View {
                 .listRowInsets(EdgeInsets(top: 18, leading: 18, bottom: 8, trailing: 18))
             if let error = store.loadError {
                 Button { Task { await store.load() } } label: {
-                    Label(error + " " + T("Try again"), systemImage: "exclamationmark.triangle")
+                    // Some of New loaded (say mentions and DMs) and some didn't.
+                    Label(T("Couldn't load all of New.") + " " + error + " " + T("Try again"),
+                          systemImage: "exclamationmark.triangle")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .listRowBackground(Color.clear)
                 .accessibilityIdentifier("new-retry")
             }
             ForEach(rows) { item in
-                Button { open(item) } label: { NewForYouRow(item: item) }
+                Button { open(item) } label: { NewForYouRow(entry: item) }
                     .buttonStyle(.plain)
                     .listRowBackground(Color.clear)
-                    .accessibilityIdentifier("new-row-\(item.mid)")
+                    .accessibilityIdentifier(NewForYouRow.testID(item))
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                         Button { mark(item) } label: { Label(T("Mark read"), systemImage: "checkmark") }
                             .tint(Color.dcAccent)
@@ -149,56 +154,133 @@ struct NewForYouView: View {
         .scrollContentBackground(.hidden)
         .dcColumn()
         .refreshable { await store.load() }
-        .animation(.default, value: rows.map(\.mid))
+        .animation(.default, value: rows.map(\.id))
     }
 
-    private func mark(_ item: NewForYouItem) {
+    private func mark(_ item: NewForYouEntry) {
         store.mark(item)
         reclaimFocus += 1      // keep ⌘Z / shake pointed at this page's undo
     }
 
-    private func open(_ item: NewForYouItem) {
+    private func open(_ item: NewForYouEntry) {
         store.noteOpened(item)
-        path.append(item.destination)
+        switch item {
+        case .topic(let t, _): path.append(t.destination)
+        case .mention(let m): openRoute(m.route ?? "")
+        case .dm(let d): path.append(.dm(d.id))
+        }
     }
 }
 
-/// One row: the latest author (with a megaphone for a topic never opened, a reply
-/// arrow otherwise), subject, preview, "when · who · forum", and the red unread count.
+/// One row: who (with a badge: a megaphone for a topic never opened, a reply arrow,
+/// @ when it mentions you, an envelope for a DM), the title, a preview, "when · who ·
+/// where", and the red unread count.
 struct NewForYouRow: View {
-    let item: NewForYouItem
+    let entry: NewForYouEntry
+
+    /// UI-test id: `new-row-<mid>` for a topic, `new-row-mention-<ids>`, `new-row-dm-<id>`.
+    static func testID(_ e: NewForYouEntry) -> String {
+        switch e {
+        case .topic(let t, _): "new-row-\(t.mid)"
+        case .mention(let m): "new-row-mention-\(m.ids ?? "")"
+        case .dm(let d): "new-row-dm-\(d.id)"
+        }
+    }
+
+    private static let mentionHex = "#7c3aed"   // the bell's @ colour (.act-badge-mention)
+    private static let dmHex = "#0ea5e9"
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             ZStack(alignment: .topTrailing) {
-                Avatar(person: item.latestAuthor, size: 40)
-                Image(systemName: item.isNew ? "megaphone" : "arrowshape.turn.up.left")
+                Avatar(person: who, size: 40)
+                Image(systemName: badge.icon)
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(.white)
                     .frame(width: 19, height: 19)
-                    .background(Color(hex: item.isNew ? "#ea8a0c" : "#1f6fd6") ?? Color.accentColor, in: Circle())
+                    .background(Color(hex: badge.hex) ?? Color.accentColor, in: Circle())
                     .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 2))
                     .offset(x: 5, y: -5)
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(PlainText.strip(item.subject ?? "")).font(.subheadline.weight(.semibold)).lineLimit(2)
-                if let p = item.preview, !p.isEmpty {
-                    Text(PlainText.strip(p)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                if let mention = mentionLine {
+                    Text(mention).font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color(hex: Self.mentionHex) ?? .purple).lineLimit(1)
+                }
+                if let p = preview, !p.isEmpty {
+                    Text(p).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Text(meta).font(.caption2).foregroundStyle(.tertiary)
             }
             Spacer(minLength: 0)
-            UnreadPip(count: item.unreadCount, color: .red, fontSize: 12)
-                .accessibilityLabel(T("{n} unread").replacingOccurrences(of: "{n}", with: "\(item.unreadCount)"))
+            UnreadPip(count: unread, color: .red, fontSize: 12)
+                .accessibilityLabel(T("{n} unread").replacingOccurrences(of: "{n}", with: "\(unread)"))
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
     }
 
+    private var who: Person? {
+        switch entry {
+        case .topic(let t, let ms): ms.first?.actor ?? t.latestAuthor
+        case .mention(let m): m.actor
+        case .dm(let d): d.lead
+        }
+    }
+
+    private var badge: (icon: String, hex: String) {
+        switch entry {
+        case .topic(let t, let ms):
+            if !ms.isEmpty { return ("at", Self.mentionHex) }
+            return t.isNew ? ("megaphone", "#ea8a0c") : ("arrowshape.turn.up.left", "#1f6fd6")
+        case .mention: return ("at", Self.mentionHex)
+        case .dm: return ("envelope", Self.dmHex)
+        }
+    }
+
+    private var title: String {
+        switch entry {
+        case .topic(let t, _): PlainText.strip(t.subject ?? "")
+        case .mention(let m):
+            if DcampRoute.isChat(m.route) { T("Mentioned you in the Chat Room") }
+            else { T("Mentioned you in") + " " + PlainText.strip(m.subject ?? "") }
+        case .dm(let d): d.title
+        }
+    }
+
+    /// "@Name mentioned you" on a topic that mentions you.
+    private var mentionLine: String? {
+        guard case .topic(_, let ms) = entry, let m = ms.first else { return nil }
+        let name = m.actor?.name ?? ""
+        return name.isEmpty ? T("mentioned you") : "@" + name + " " + T("mentioned you")
+    }
+
+    private var preview: String? {
+        switch entry {
+        case .topic(let t, _): t.preview.map(PlainText.strip)
+        case .mention(let m): m.preview.map(PlainText.strip)
+        case .dm(let d): d.preview
+        }
+    }
+
+    private var unread: Int {
+        switch entry {
+        case .topic(let t, _): t.unreadCount
+        case .mention(let m): 1 + m.moreCount
+        case .dm(let d): d.unreadCount
+        }
+    }
+
     private var meta: String {
-        [RelativeTime.string(item.latestAt), item.latestAuthor?.name, item.forum]
-            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let parts: [String?]
+        switch entry {
+        case .topic(let t, _): parts = [RelativeTime.string(t.latestAt), t.latestAuthor?.name, t.forum]
+        case .mention(let m): parts = [m.createdAt.map(RelativeTime.string), m.actor?.name,
+                                       DcampRoute.isChat(m.route) ? T("Chat Room") : nil]
+        case .dm(let d): parts = [d.lastAt.map(RelativeTime.string), T("Direct message")]
+        }
+        return parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
-

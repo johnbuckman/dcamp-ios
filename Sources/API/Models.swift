@@ -721,7 +721,7 @@ struct ChatResponse: Codable {
 
 // MARK: - Direct messages
 
-struct DMConversation: Codable, Identifiable {
+struct DMConversation: Codable, Identifiable, Hashable {
     let id: Int
     var lastAt: Int?
     var last: String?
@@ -988,6 +988,41 @@ struct NewForYouItem: Codable, Identifiable, Hashable {
 /// A `new_for_you` page. The totals cover the whole list, not just this page.
 /// `snapshot` bounds a whole-list mark read; `next_cursor` ("<latest_at>,<mid>") is
 /// null on the last page.
+/// One row of the New page: a topic (with any unread mentions of you in it), an unread
+/// mention outside New's topics (the Chat Room, or a forum New doesn't cover), or a
+/// DM conversation with unread messages.
+enum NewForYouEntry: Identifiable, Hashable {
+    case topic(NewForYouItem, mentions: [ActivityItem])
+    case mention(ActivityItem)
+    case dm(DMConversation)
+
+    var id: String {
+        switch self {
+        case .topic(let t, _): "t\(t.mid)"
+        case .mention(let m): "m\(m.id)"
+        case .dm(let d): "d\(d.id)"
+        }
+    }
+
+    /// The newest unread post's time: the list's order.
+    var time: Int {
+        switch self {
+        case .topic(let t, _): t.latestAt
+        case .mention(let m): m.createdAt ?? 0
+        case .dm(let d): d.lastAt ?? 0
+        }
+    }
+
+    /// The bell notification ids this row clears.
+    var mentionIDs: [String] {
+        switch self {
+        case .topic(_, let ms): ms.compactMap(\.ids).filter { !$0.isEmpty }
+        case .mention(let m): [m.ids].compactMap { $0 }.filter { !$0.isEmpty }
+        case .dm: []
+        }
+    }
+}
+
 struct NewForYouPage: Codable {
     var items: [NewForYouItem] = []
     var totalTopics: Int?
