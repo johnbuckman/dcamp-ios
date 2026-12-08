@@ -107,6 +107,7 @@ struct ThreadDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 SummarizeBar(kind: .thread(currentID), lastVisit: lastVisit)
+                    .id("summary-\(currentID)")   // string id: comment rows use Int ids for scrollTo. goto/off-topic move switch topics in place: never carry the last topic's summary
                 threadFilterChip
                 if let m = message {
                     messageCard(m)
@@ -462,8 +463,9 @@ struct ThreadDetailView: View {
     /// After a comment posts, ask the server whether it reads as off-topic; if so
     /// offer to split it into its own thread. Only when the server has it on (`offtopic_on`), like the web.
     private func checkOfftopic(commentID: Int) async {
+        let topic = currentID
         let s = await api.offtopicSuggest(commentID: commentID)
-        if s.suggested { offtopic = (commentID, s.subject ?? ""); showOfftopic = true }
+        if s.suggested, topic == currentID {   // not over another topic the reader moved on to offtopic = (commentID, s.subject ?? ""); showOfftopic = true }
     }
     private func moveOfftopic(_ cid: Int, subject: String) {
         guard !movingOfftopic else { return }

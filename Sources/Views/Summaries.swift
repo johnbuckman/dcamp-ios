@@ -175,6 +175,10 @@ struct SummarizeBar<Extra: View>: View {
         window = w
         expanded = false
         probe?.cancel()
+        // A topic's peek (dcamp_summary_peek) ignores the window and returns the
+        // latest cached summary, which would be shown under the wrong "past N days"
+        // header. For topics, Summarize builds the picked window instead.
+        if case .thread = kind { return }
         probe = Task { await peek(show: true) }
     }
 
