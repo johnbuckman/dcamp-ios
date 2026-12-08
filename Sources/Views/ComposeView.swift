@@ -63,7 +63,7 @@ struct ComposeView: View {
                 }
                 ComposerWebView(model: model)
                     .overlay(alignment: .top) { MentionOverlay(model: model).padding(.top, 52).padding(.horizontal, 8) }
-                    .overlay(alignment: .bottom) { if uploading { uploadingBar } }
+                    .overlay(alignment: .bottom) { if uploading || model.pendingUploads > 0 { uploadingBar } }
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
@@ -87,6 +87,9 @@ struct ComposeView: View {
             .alert(T("Couldn’t post"), isPresented: .constant(error != nil)) {
                 Button(T("OK")) { error = nil }
             } message: { Text(error ?? "") }
+            .alert(T("Upload failed"), isPresented: Binding(get: { model.uploadError != nil }, set: { if !$0 { model.uploadError = nil } })) {
+                Button(T("OK")) { model.uploadError = nil }
+            } message: { Text(model.uploadError ?? "") }
             .dcSheet(isPresented: $showSubjectSheet) {
                 SubjectSuggestionSheet(current: subject, suggested: suggestedSubject) { useSuggested in
                     if useSuggested { subject = suggestedSubject }
@@ -153,13 +156,13 @@ struct ComposeView: View {
     }
 
     private var canPost: Bool {
-        guard !posting else { return false }
+        guard !posting, !uploading, model.pendingUploads == 0 else { return false }   // wait for attachments
         if isNewThread { return !subject.trimmingCharacters(in: .whitespaces).isEmpty }
         return true
     }
 
     private var uploadingBar: some View {
-        HStack { ProgressView(); Text(T("Uploading image…")).font(.caption) }
+        HStack { ProgressView(); Text(T("Uploading…")).font(.caption) }
             .padding(8)
             .background(.regularMaterial, in: Capsule())
             .padding(.bottom, 8)
@@ -196,7 +199,7 @@ struct ComposeView: View {
         Task {
             let html = AppConfig.relativizeOwnAssets(await model.currentHTML())
             let subj = subject.trimmingCharacters(in: .whitespaces)
-            if PlainText.strip(html).isEmpty { posting = false; error = T("Write something before posting."); return }
+            if !PlainText.hasContent(html) { posting = false; error = T("Write something before posting."); return }
             let sc = await api.subjectCheck(subject: subj, body: html)
             if !sc.isGood, let s = sc.suggestion, !s.isEmpty {
                 suggestedSubject = s; showSubjectSheet = true; posting = false; return
@@ -222,7 +225,7 @@ struct ComposeView: View {
             // Read the editor's content on demand and normalize image URLs back to
             // host-relative (as the SPA stores them).
             let html = AppConfig.relativizeOwnAssets(await model.currentHTML())
-            if PlainText.strip(html).isEmpty {
+            if !PlainText.hasContent(html) {
                 error = T("Write something before posting.")
                 return
             }

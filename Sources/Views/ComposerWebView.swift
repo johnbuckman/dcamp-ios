@@ -66,6 +66,12 @@ final class ComposerModel {
     var mentionQuery: String?      // non-nil while typing "@query"
     var submitRequested = 0        // bumped by ⌘↵ in the editor; observed by the host
     var draftKey: String?          // e.g. "thread:123" — enables per-context draft persistence
+    var pendingUploads = 0         // attachments still uploading; sending waits for them
+    var uploadError: String?       // last failed attachment upload, shown by the host
+    /// Uploads an attachment, returning its host-relative URL. Tests swap in a fake.
+    static var uploader: (Data, String, String) async throws -> String = { data, name, mime in
+        try await DcampAPI.shared.uploadImage(data, filename: name, mime: mime)
+    }
     weak var webView: WKWebView?
 
     var isEmpty: Bool { contentLength == 0 }
@@ -78,7 +84,7 @@ final class ComposerModel {
     func loadDraft() {
         guard let k = draftKey,
               let saved = UserDefaults.standard.string(forKey: defaultsKey(k)),
-              !PlainText.strip(saved).isEmpty else { return }
+              PlainText.hasContent(saved) else { return }
         loadHTML(saved)
         if Self.focusOnLoad.remove(k) != nil { focus() }
     }
@@ -92,7 +98,7 @@ final class ComposerModel {
     static func appendToDraft(key: String, html: String, focus: Bool = true) {
         let dk = "dcamp.draft.\(key)"
         let existing = UserDefaults.standard.string(forKey: dk) ?? ""
-        let merged = PlainText.strip(existing).isEmpty ? html : existing + html
+        let merged = PlainText.hasContent(existing) ? existing + html : html
         UserDefaults.standard.set(merged, forKey: dk)
         if focus { focusOnLoad.insert(key) }
     }
@@ -101,7 +107,7 @@ final class ComposerModel {
     func saveDraft() async {
         guard let k = draftKey else { return }
         let current = await currentHTML()
-        if PlainText.strip(current).isEmpty { UserDefaults.standard.removeObject(forKey: defaultsKey(k)) }
+        if !PlainText.hasContent(current) { UserDefaults.standard.removeObject(forKey: defaultsKey(k)) }
         else { UserDefaults.standard.set(current, forKey: defaultsKey(k)) }
     }
 
@@ -168,7 +174,10 @@ final class ComposerModel {
         webView?.evaluateJavaScript("dcampSetPlaceholder(\(jsString(text)))")
     }
 
-    private func jsString(_ s: String) -> String {
+    private func jsString(_ s: String) -> String { Self.jsLiteral(s) }
+
+    /// A Swift string as a JavaScript string literal.
+    nonisolated static func jsLiteral(_ s: String) -> String {
         let escaped = s
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
@@ -204,11 +213,15 @@ struct InlineComposer: View {
             HStack {
                 // Colour + horizontal-rule controls now live in the Trix toolbar
                 // (editor.html buildToolbar), matching the web composer.
+                if model.pendingUploads > 0 {
+                    ProgressView().controlSize(.small)
+                    Text(T("Uploading…")).dcFont(size: 13).foregroundStyle(Color.dcMuted)
+                }
                 Spacer()
                 Button(T("Send")) { send() }
                 .buttonStyle(DCPrimaryButtonStyle())
-                .disabled(sending)
-                .opacity(sending ? 0.5 : 1)
+                .disabled(sending || model.pendingUploads > 0)
+                .opacity(sending || model.pendingUploads > 0 ? 0.5 : 1)
             }
         }
         // Over the whole composer, not just the editor: as a child of the editor the
@@ -217,6 +230,9 @@ struct InlineComposer: View {
         .padding(.horizontal, 12).padding(.vertical, 10)
         .background(Color.dcBg)
         .onChange(of: model.submitRequested) { _, _ in send() }   // ⌘↵ from the editor
+        .alert(T("Upload failed"), isPresented: Binding(get: { model.uploadError != nil }, set: { if !$0 { model.uploadError = nil } })) {
+            Button(T("OK")) { model.uploadError = nil }
+        } message: { Text(model.uploadError ?? "") }
         .onDisappear { Task { await model.saveDraft() } }
         .task {
             // Wait for the Trix editor to initialize, then apply placeholder + restore any draft.
@@ -233,11 +249,12 @@ struct InlineComposer: View {
     }
 
     private func send() {
-        guard !sending else { return }
+        guard !sending, model.pendingUploads == 0 else { return }
         sending = true
         Task {
-            let html = await model.currentHTML()
-            if !PlainText.strip(html).isEmpty {
+            // Our own uploads go back to host-relative paths, as the web stores them.
+            let html = AppConfig.relativizeOwnAssets(await model.currentHTML())
+            if PlainText.hasContent(html) {
                 // Clear ONLY on success — a failed send (e.g. server rejects it)
                 // must not wipe the user's text, which read as "Send does nothing".
                 if await onSend(html) {
@@ -321,6 +338,10 @@ struct ComposerWebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
+    static func dismantleUIView(_ uiView: ComposerHostView, coordinator: Coordinator) {
+        coordinator.cancelUploads()
+    }
+
     func makeUIView(context: Context) -> ComposerHostView {
         let cfg = WKWebViewConfiguration()
         cfg.userContentController.add(context.coordinator, name: "composer")
@@ -394,6 +415,63 @@ struct ComposerWebView: UIViewRepresentable {
             model.webView?.evaluateJavaScript("window.dcampSetFontSize?.(\(fontSize))")
         }
 
+        /// Attachments the editor has handed us that haven't finished uploading, counted
+        /// from the moment one is added (before its file is read), so Send waits for it.
+        private var pending: Set<String> = [] { didSet { model.pendingUploads = pending.count } }
+        private var tasks: [String: Task<Void, Never>] = [:]
+
+        /// A file the editor got from the paperclip, a paste or a drop: upload it with the
+        /// app's sign-in and give the editor its URL (absolute for the preview; sending
+        /// strips the host again, like a photo picked in ComposeView).
+        private func upload(_ body: [String: Any]) {
+            guard let id = body["id"] as? String, pending.contains(id),
+                  let b64 = body["data"] as? String else { return }
+            let name = (body["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "file"
+            let mime = body["mime"] as? String ?? "application/octet-stream"
+            evaluate("dcampUploadProgress(\(ComposerModel.jsLiteral(id)), 50)")
+            tasks[id] = Task { @MainActor [weak self] in
+                // Decoding a large file is slow: not on the main thread.
+                let data = await Task.detached { Data(base64Encoded: b64) }.value
+                guard let self, !Task.isCancelled else { return }
+                defer { finish(id) }
+                guard let data, !data.isEmpty else { fail(id, T("The file is empty or couldn’t be read.")); return }
+                do {
+                    let url = try await ComposerModel.uploader(data, name, mime)
+                    guard !Task.isCancelled else { return }
+                    evaluate("dcampUploadDone(\(ComposerModel.jsLiteral(id)), \(ComposerModel.jsLiteral(AppConfig.assetBase + url)))") {
+                        // The editor is gone (reloaded or crashed): the URL can't be placed.
+                        [weak self] in self?.model.uploadError = T("The attachment couldn’t be added. Please try again.")
+                    }
+                } catch {
+                    if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+                    fail(id, (error as? DcampAPI.APIError)?.message ?? error.localizedDescription)
+                }
+            }
+        }
+
+        private func fail(_ id: String, _ message: String) {
+            evaluate("dcampUploadFailed(\(ComposerModel.jsLiteral(id)))")
+            model.uploadError = message
+        }
+
+        private func finish(_ id: String) {
+            pending.remove(id)
+            tasks[id] = nil
+        }
+
+        /// The editor is going away: stop its uploads rather than finish them for nobody.
+        func cancelUploads() {
+            tasks.values.forEach { $0.cancel() }
+            tasks = [:]
+            pending = []
+        }
+
+        private func evaluate(_ js: String, onError: (() -> Void)? = nil) {
+            model.webView?.evaluateJavaScript(js) { _, error in
+                if error != nil { onError?() }
+            }
+        }
+
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let body = message.body as? [String: Any] else { return }
             switch body["type"] as? String {
@@ -411,6 +489,17 @@ struct ComposerWebView: UIViewRepresentable {
                 model.mentionQuery = body["q"] as? String
             case "submit":
                 model.submitRequested += 1
+            case "uploadStart":
+                if let id = body["id"] as? String { pending.insert(id) }
+            case "upload":
+                upload(body)
+            case "uploadCancel":
+                if let id = body["id"] as? String { tasks[id]?.cancel(); finish(id) }
+            case "uploadError":
+                if let id = body["id"] as? String { finish(id) }
+                model.uploadError = (body["reason"] as? String) == "tooLarge"
+                    ? T("This file is too large to upload (the limit is 25 MB).")
+                    : T("The file couldn’t be read.")
             case "urltitle":
                 if let url = body["url"] as? String {
                     Task {
