@@ -62,8 +62,21 @@ enum AppConfig {
     /// are touched: a blanket strip of the host also rewrote pasted links like
     /// `https://decentespresso.com/downloads` into a dead `<a href="/downloads">/downloads</a>`.
     static func relativizeOwnAssets(_ html: String) -> String {
-        let pattern = "(=\"|&quot;)" + NSRegularExpression.escapedPattern(for: assetBase) + "(?=/support/dcamp/)"
+        // The same forms absolutizeOwnAssets writes, so the round trip is exact.
+        let pattern = "(=\"|='|&quot;|\":\")" + NSRegularExpression.escapedPattern(for: assetBase) + "(?=/support/dcamp/)"
         return html.replacingOccurrences(of: pattern, with: "$1", options: .regularExpression)
+    }
+
+    /// The reverse, for HTML loaded into the editor to edit. Stored posts keep our own
+    /// uploads host-relative (`/support/dcamp/…`), and the editor page is a bundled file,
+    /// so those paths resolved to file:// and showed broken. (Other root-relative or
+    /// protocol-relative `//host` images, e.g. in Blog/Docs, aren't rewritten.) Trix
+    /// builds an image's preview from the attachment JSON's url, so that is covered as
+    /// well as `src`/`href`. Whatever form comes in, the editor serializes it back as
+    /// `="…"` / `&quot;…`, which `relativizeOwnAssets` turns relative again on save.
+    static func absolutizeOwnAssets(_ html: String) -> String {
+        html.replacingOccurrences(of: "(=\"|='|&quot;|\":\")(?=/support/dcamp/)",
+                                  with: "$1" + assetBase, options: .regularExpression)
     }
 
     /// Resolve a root-relative href (`/downloads`) against the server so it can be

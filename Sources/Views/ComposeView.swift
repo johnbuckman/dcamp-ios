@@ -107,11 +107,11 @@ struct ComposeView: View {
             .onChange(of: model.submitRequested) { _, _ in if canPost { post() } }   // ⌘↵
             .onDisappear { if !posted { Task { await model.saveDraft() } } }
             .task {
-                if case .editThread(let m) = mode, subject.isEmpty { subject = m.displaySubject }
+                if case .editThread(let m) = mode, subject.isEmpty { subject = m.displaySubject; categoryID = m.categoryId ?? 0 }
                 // Wait for the editor, preload existing content for edit modes, focus.
                 for _ in 0..<30 { if model.ready { break }; try? await Task.sleep(nanoseconds: 120_000_000) }
                 model.draftKey = draftKey
-                if let editHTML { model.loadHTML(editHTML) }
+                if let editHTML { model.loadHTML(AppConfig.absolutizeOwnAssets(editHTML)) }
                 else { model.loadDraft() }
                 model.focus()
             }
@@ -239,7 +239,7 @@ struct ComposeView: View {
                     guard let id = r.id else { throw DcampAPI.APIError(message: r.error ?? T("Failed"), code: r.code) }
                     markPosted(); onPosted(id); dismiss()
                 case .editThread(let m):
-                    try await api.messageUpdate(id: m.id, categoryID: m.categoryId ?? 0,
+                    try await api.messageUpdate(id: m.id, categoryID: categoryID,
                                                 subject: subject.trimmingCharacters(in: .whitespaces), bodyHTML: html)
                     markPosted(); onPosted(m.id); dismiss()
                 case .editComment(let c):

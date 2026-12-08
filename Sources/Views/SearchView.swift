@@ -1,21 +1,21 @@
 import SwiftUI
 
 /// Full-text search across threads, comments, chat and DMs, plus people —
-/// with facets (type, forum, experts-only), sort, good matches first with a
-/// "Show N more results…" row for the weak tail, term highlighting, row
-/// metadata, and an inline "Ask Derek" answer panel.
+/// with facets (type, forum, experts-only), sort, term highlighting, row
+/// metadata, and an inline "Ask Derek" answer panel. Every match is shown, ranked,
+/// like the web (dcamp.js dropped its weak-results fold on 2026-10-26).
 struct SearchView: View {
     @Binding var path: [Dest]
     @Environment(Router.self) private var router
+    @Environment(SessionStore.self) private var session
     @State private var query = ""
     @State private var response = SearchResponse()
     @State private var searching = false
     @State private var task: Task<Void, Never>?
 
-    @State private var types: Set<String> = ["messages", "comments", "chat", "pings"]
-    @State private var years = 0
+    @State private var types: Set<String> = Set(Self.typeKeys)
+    @State private var years = 1                 // "Within": 1…10 years, 0 = all time; the web starts at 1 year
     @State private var sortNewest = false
-    @State private var showWeak = false          // weak-relevance tail expanded ("Show N more results…")
     @State private var selectedForum: Int? = nil
     @State private var expertsOnly = false       // all members by default; experts is opt-in
     @State private var showAllPeople = false     // People capped at peopleCap rows so results stay in view
@@ -24,12 +24,20 @@ struct SearchView: View {
     // Ask-Derek
     @State private var derekAnswer: String? = nil
     @State private var derekLoading = false
+    @State private var derekError: String?
     @State private var derekTask: Task<Void, Never>?
     @State private var showHelp = false
+    @State private var searchActive = false     // the search field has focus
+    @State private var searchError: String?
 
     private let api = DcampAPI.shared
     // NB: the server's DM search facet key is "pings" (not "dms").
-    private var allTypes: [(String, String)] { [("messages", T("Threads")), ("comments", T("Comments")), ("chat", T("Chat")), ("pings", T("DMs"))] }
+    // Blog and Docs are their own types on the server (every blog post and doc), as on the web.
+    static let typeKeys = ["messages", "comments", "chat", "pings", "blog", "docs"]
+    private var allTypes: [(String, String)] {
+        [("messages", T("Threads")), ("comments", T("Comments")), ("chat", T("Chat")), ("pings", T("DMs")),
+         ("blog", T("Blog")), ("docs", T("Docs"))]
+    }
 
     // MARK: derived
 
@@ -37,13 +45,12 @@ struct SearchView: View {
         guard let f = selectedForum else { return response.results }
         return response.results.filter { $0.forumId == f }
     }
-    /// Good matches = scoring at least half the top result; the rest stay behind
-    /// the "Show N more results…" row until tapped.
+    /// Every match, ranked by the server's score (or newest first). No fold for weaker
+    /// hits: one outlier repeating a common word could hide all the real ones.
     private var visibleResults: [SearchHit] {
         var r = forumResults
-        if !showWeak, let top = r.compactMap({ $0.score }).max(), top > 0 {
-            r = r.filter { ($0.score ?? 0) >= top * 0.5 }
-        }
+        // "Experts only" narrows the results to posts by experts (and you), like the web.
+        if expertsOnly { r = r.filter { Self.byExpert($0, experts: response.experts ?? [], me: session.me?.id) } }
         if sortNewest { r.sort { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) } }
         else { r.sort { ($0.score ?? 0) > ($1.score ?? 0) } }
         return r
@@ -91,21 +98,23 @@ struct SearchView: View {
                     ForEach(visibleResults, id: \.uid) { hit in
                         Button { open(hit) } label: { SearchHitRow(hit: hit, terms: queryTerms) }
                     }
-                    let weak = forumResults.count - visibleResults.count
-                    if weak > 0 {
-                        Button { showWeak = true } label: {
-                            Text(weak == 1 ? T("Show 1 more result…") : T("Show {n} more results…").replacingOccurrences(of: "{n}", with: "\(weak)"))
-                                .dcFont(size: 14, weight: .semibold).foregroundStyle(Color.dcAccentInk)
-                        }
-                    }
                 }
             }
         }
         .scrollContentBackground(.hidden)
         .background(Color.dcBg)
         .overlay { emptyState }
-        .searchable(text: $query, prompt: Text(T("Search dcamp")))
-        .onChange(of: query) { _, q in schedule(q); derekAnswer = nil; derekTask?.cancel(); derekLoading = false }
+        .searchable(text: $query, isPresented: $searchActive, prompt: Text(T("Search dcamp")))
+        .task {
+            // Opened from the search button: put the cursor in the field, like the web.
+            // (A short wait: activating it mid-push is ignored.)
+            guard query.isEmpty else { return }
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            searchActive = true
+        }
+        .onChange(of: query) { _, q in schedule(q); derekAnswer = nil; derekError = nil; derekTask?.cancel(); derekLoading = false }
+        .onChange(of: years) { _, _ in schedule(query) }
         .navigationTitle(T("Search"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -115,10 +124,9 @@ struct SearchView: View {
         }
         .rootSheet(isPresented: $showHelp) { SearchHelpSheet() }
         #if DEBUG
-        .onAppear {   // headless harness: DCAMP_SHOT_QUERY pre-fills the query, DCAMP_SHOT_MORE=1 expands the weak tail
+        .onAppear {   // headless harness: DCAMP_SHOT_QUERY pre-fills the query
             let env = ProcessInfo.processInfo.environment
             if query.isEmpty, let q = env["DCAMP_SHOT_QUERY"] { query = q }
-            if env["DCAMP_SHOT_MORE"] == "1" { Task { try? await Task.sleep(nanoseconds: 3_000_000_000); showWeak = true } }
         }
         #endif
     }
@@ -134,6 +142,10 @@ struct SearchView: View {
                 }
                 TrixContentView(html: a, onRoute: routeToken, paragraphSpacing: 8).dcFont(size: 15)
             } else {
+                if let derekError {
+                    Text(derekError).dcFont(size: 14).foregroundStyle(.red)
+                        .accessibilityIdentifier("derek-error")
+                }
                 Button { askDerek() } label: {
                     HStack(spacing: 8) {
                         if derekLoading { ProgressView().controlSize(.small) }
@@ -151,22 +163,32 @@ struct SearchView: View {
 
     private func askDerek() {
         derekTask?.cancel()
-        derekAnswer = nil; derekLoading = true
-        let q = query
+        derekAnswer = nil; derekError = nil; derekLoading = true
+        let q = Self.serverQuery(query)
         derekTask = Task {
-            let start = await api.derekSearchStart(q)
-            guard let token = start.token, !token.isEmpty else { derekLoading = false; return }
-            for _ in 0..<40 {                       // ~28s max
-                if Task.isCancelled { return }
-                try? await Task.sleep(nanoseconds: 700_000_000)
-                let poll = await api.derekSearchPoll(token: token)
-                if poll.isDone {
-                    derekAnswer = (poll.answer?.isEmpty == false) ? poll.answer : "<p>No answer found.</p>"
-                    derekLoading = false
-                    return
-                }
+            // Like the web: start, then poll every 0.7s for up to ~180s (Derek can be slow);
+            // any failure or timeout says so instead of quietly resetting the button.
+            @MainActor func fail(_ e: Error? = nil) {
+                derekLoading = false
+                derekError = (e as? DcampAPI.APIError)?.message ?? T("Derek couldn’t answer.")
             }
-            derekLoading = false
+            do {
+                let start = try await api.derekSearchStart(q)
+                guard let token = start.token, !token.isEmpty else { return fail() }
+                for _ in 0..<Self.derekPolls {
+                    try await Task.sleep(nanoseconds: 700_000_000)
+                    let poll = try await api.derekSearchPoll(token: token)
+                    if poll.isDone {
+                        derekAnswer = (poll.answer?.isEmpty == false) ? poll.answer : "<p>" + T("No answer found.") + "</p>"
+                        derekLoading = false
+                        return
+                    }
+                }
+                fail()
+            } catch {
+                if Task.isCancelled || error is CancellationError { return }   // a new query took over
+                fail(error)
+            }
         }
     }
 
@@ -183,6 +205,13 @@ struct SearchView: View {
                         }
                     }
                     Menu {
+                        Picker(T("Within"), selection: $years) {
+                            ForEach(1...10, id: \.self) { y in Text(Self.yearsLabel(y)).tag(y) }
+                            Text(T("All time")).tag(0)
+                        }
+                    } label: { DCFilterPill(icon: "calendar", title: Self.yearsLabel(years), active: years != 0) {}.allowsHitTesting(false) }
+                    .accessibilityIdentifier("search-within")
+                    Menu {
                         Picker(T("Sort"), selection: $sortNewest) {
                             Text(T("Relevance")).tag(false); Text(T("Newest")).tag(true)
                         }
@@ -192,16 +221,16 @@ struct SearchView: View {
             if let forums = response.forums, forums.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        DCFilterPill(icon: "square.grid.2x2", title: T("All forums"), active: selectedForum == nil) { selectedForum = nil; showWeak = false }
+                        DCFilterPill(icon: "square.grid.2x2", title: T("All forums"), active: selectedForum == nil) { selectedForum = nil }
                         ForEach(forums) { f in
                             DCFilterPill(icon: "bubble.left", title: f.name, active: selectedForum == f.id) {
-                                selectedForum = (selectedForum == f.id) ? nil : f.id; showWeak = false
+                                selectedForum = (selectedForum == f.id) ? nil : f.id
                             }
                         }
                     }
                 }
             }
-            if !response.people.isEmpty, let ex = response.experts, !ex.isEmpty {
+            if let ex = response.experts, !ex.isEmpty {
                 Toggle(isOn: $expertsOnly) { Text(T("Experts only")).dcFont(size: 13, weight: .semibold) }
                     .toggleStyle(.button).tint(.dcAccent).font(.caption)
             }
@@ -212,6 +241,9 @@ struct SearchView: View {
     @ViewBuilder private var emptyState: some View {
         if searching {
             ProgressView()
+        } else if query.count >= 2, let searchError {
+            ContentUnavailableView(T("Search failed"), systemImage: "exclamationmark.triangle",
+                                   description: Text(searchError))
         } else if query.count >= 2 && visibleResults.isEmpty && visiblePeople.isEmpty {
             ContentUnavailableView.search(text: query)
         } else if query.count < 2 {
@@ -222,20 +254,52 @@ struct SearchView: View {
 
     // MARK: search + routing
 
+    /// The query as the server reads it. macOS (and iOS) smart punctuation turns a typed
+    /// `"` into “ ”, which the server's `"exact phrase"` operator doesn't recognise, so a
+    /// quoted search silently ran as loose words. A browser field never substitutes.
+    static func serverQuery(_ q: String) -> String {
+        q.replacingOccurrences(of: "[“”„‟″]", with: "\"", options: .regularExpression)
+    }
+    /// Words to highlight: the search operators (`+word -word "phrase" word*`) stripped,
+    /// like dcamp.js.
     private var queryTerms: [String] {
-        query.lowercased().split(whereSeparator: { $0 == " " }).map(String.init).filter { $0.count >= 2 }
+        Self.serverQuery(query).lowercased()
+            .replacingOccurrences(of: "[+\\-\"*()~<>]", with: " ", options: .regularExpression)
+            .split(whereSeparator: \.isWhitespace).map(String.init).filter { $0.count >= 2 }
     }
     private func isExpert(_ id: Int) -> Bool { (response.experts ?? []).contains(id) }
+    static func byExpert(_ hit: SearchHit, experts: [Int], me: Int?) -> Bool {
+        guard let id = hit.author?.id else { return false }
+        return id == me || experts.contains(id)
+    }
+    /// The `types` the server is asked for, in a stable order.
+    static func typesParam(_ types: Set<String>) -> String { typeKeys.filter(types.contains).joined(separator: ",") }
+    /// ~180s of 0.7s polls, as on the web (dcamp.js: 260 tries).
+    static let derekPolls = 260
+    static func yearsLabel(_ y: Int) -> String {
+        y == 0 ? T("All time") : y == 1 ? T("Within 1 year") : T("Within {n} years").replacingOccurrences(of: "{n}", with: "\(y)")
+    }
 
     private func schedule(_ q: String) {
         task?.cancel()
         guard q.trimmingCharacters(in: .whitespaces).count >= 2 else { response = SearchResponse(); return }
+        // No type picked shows nothing, like the web (it used to quietly search them all).
+        guard !types.isEmpty else { response = SearchResponse(); searchError = nil; return }
         task = Task {
             try? await Task.sleep(nanoseconds: 300_000_000)
             if Task.isCancelled { return }
             searching = true; defer { searching = false }
-            let t = types.isEmpty ? "messages,comments,chat,pings" : types.joined(separator: ",")
-            if let r = try? await api.search(q, types: t, years: years) { response = r; selectedForum = nil; showWeak = false; showAllPeople = false }
+            let t = Self.typesParam(types)
+            do {
+                let r = try await api.search(Self.serverQuery(q), types: t, years: years)
+                guard !Task.isCancelled else { return }   // a newer query has taken over
+                response = r; selectedForum = nil; showAllPeople = false; searchError = nil
+            } catch {
+                if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+                // Don't leave the previous query's results under the new text.
+                response = SearchResponse()
+                searchError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription
+            }
         }
     }
 
@@ -318,10 +382,13 @@ struct TypePill: View {
             .background(tint.opacity(0.12), in: Capsule())
     }
     private var label: String {
-        switch type { case "comment": return T("COMMENT"); case "chat": return T("CHAT"); case "pings", "dm": return T("DM"); default: return T("THREAD") }
+        switch type {
+        case "comment": return T("COMMENT"); case "chat": return T("CHAT"); case "ping", "pings", "dm": return T("DM")
+        case "blog": return T("BLOG"); case "docs": return T("DOCS"); default: return T("THREAD")
+        }
     }
     private var tint: Color {
-        switch type { case "comment": return .dcLink; case "chat": return .dcAccent; case "pings", "dm": return Color(red: 0.55, green: 0.36, blue: 0.86); default: return .dcInkSoft }
+        switch type { case "comment": return .dcLink; case "chat": return .dcAccent; case "ping", "pings", "dm": return Color(red: 0.55, green: 0.36, blue: 0.86); case "blog", "docs": return .dcLink; default: return .dcInkSoft }
     }
 }
 
@@ -330,17 +397,32 @@ struct SearchHelpSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section(T("Tips")) {
-                    Label(T("Type two or more letters to search."), systemImage: "textformat")
-                    Label(T("Filter by Threads, Comments, Chat or DMs."), systemImage: "line.3.horizontal.decrease")
-                    Label(T("Sort by relevance or newest; weaker hits wait behind “Show more results”."), systemImage: "arrow.up.arrow.down")
-                    Label(T("“Experts only” narrows people to recognised experts."), systemImage: "star.fill")
+                Section {
+                    Text(T("Plain words are ranked by relevance. For finer control:")).dcFont(size: 14)
+                    op("+word", T("result must contain it"))
+                    op("-word", T("must not contain it"))
+                    op("\"exact phrase\"", T("match the whole phrase"))
+                    op("word*", T("wildcard prefix (desc* → descale, descaling…)"))
+                    op("+espresso -decaf", T("combine operators"))
+                } header: { Text(T("Search tips")) } footer: {
+                    Text(T("Using any of + - \" * switches to boolean mode."))
+                }
+                Section {
+                    Label(T("Within narrows to recent years; All time searches everything."), systemImage: "calendar")
+                    Label(T("“Experts only” shows posts by recognised experts (and you)."), systemImage: "star.fill")
                     Label(T("Ask Derek for an AI answer drawn from the whole forum."), systemImage: "sparkles")
                 }
             }
             .navigationTitle(T("Search help")).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(T("Done")) { dismiss() } } }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
+    }
+
+    private func op(_ code: String, _ what: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(code).font(.system(.callout, design: .monospaced)).foregroundStyle(Color.dcAccentInk)
+            Text(what).dcFont(size: 14).foregroundStyle(Color.dcInkSoft)
+        }
     }
 }

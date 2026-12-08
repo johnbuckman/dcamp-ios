@@ -288,12 +288,39 @@ struct PreAnswer: Codable {
     var has: Bool { (hasAnswer ?? 0) != 0 || (answer?.isEmpty == false) }
 }
 
-struct OfftopicSuggest: Codable {
+struct OfftopicSuggest: Decodable {
     var ok: Bool?
-    var offtopic: Int?
-    var title: String?         // suggested new-thread title
+    var suggested = false      // `offtopic`: the web only tests truthiness, so accept true or 1
+    var subject: String?       // suggested new-thread title
     var reason: String?
-    var suggested: Bool { (offtopic ?? 0) != 0 }
+
+    init() {}
+    private enum CodingKeys: String, CodingKey { case ok, offtopic, subject, reason }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try? c.decodeIfPresent(Bool.self, forKey: .ok)
+        if let b = try? c.decodeIfPresent(Bool.self, forKey: .offtopic) { suggested = b }
+        else if let n = try? c.decodeIfPresent(Int.self, forKey: .offtopic) { suggested = n != 0 }
+        else if let t = try? c.decodeIfPresent(String.self, forKey: .offtopic) { suggested = t == "1" || t == "true" }
+        subject = try? c.decodeIfPresent(String.self, forKey: .subject)
+        reason = try? c.decodeIfPresent(String.self, forKey: .reason)
+    }
+}
+
+struct OfftopicMoveResult: Decodable {
+    var ok: Bool?
+    /// The new thread; lenient (a number or a numeric string), since a decode failure
+    /// here would read as a failed move after the server had already moved it.
+    var newMessageId: Int?
+
+    init(newMessageId: Int? = nil) { self.newMessageId = newMessageId }
+    private enum CodingKeys: String, CodingKey { case ok, newMessageId }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try? c.decodeIfPresent(Bool.self, forKey: .ok)
+        newMessageId = (try? c.decodeIfPresent(Int.self, forKey: .newMessageId))
+            ?? (try? c.decodeIfPresent(String.self, forKey: .newMessageId)).flatMap { $0.flatMap(Int.init) }
+    }
 }
 
 struct DerekStart: Codable {
@@ -301,11 +328,24 @@ struct DerekStart: Codable {
     var token: String?
 }
 
-struct DerekPoll: Codable {
-    var ok: Bool?
-    var done: Int?
+struct DerekPoll: Decodable {
+    var isDone = false
     var answer: String?        // HTML answer once done
-    var isDone: Bool { (done ?? 0) != 0 }
+
+    /// The web reads `done` for truthiness and the answer from `html` (dcamp.js
+    /// viewSearch); older replies used `answer`. Read either, and `done` as a number,
+    /// bool or string, so a reply shape never reads as "still thinking" forever.
+    private enum CodingKeys: String, CodingKey { case done, answer, html }
+    init(isDone: Bool = false, answer: String? = nil) { self.isDone = isDone; self.answer = answer }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let n = try? c.decodeIfPresent(Int.self, forKey: .done) { isDone = n != 0 }
+        else if let b = try? c.decodeIfPresent(Bool.self, forKey: .done) { isDone = b }
+        else if let s = try? c.decodeIfPresent(String.self, forKey: .done) { isDone = s == "1" || s == "true" }
+        let html = try? c.decodeIfPresent(String.self, forKey: .html)
+        let ans = try? c.decodeIfPresent(String.self, forKey: .answer)
+        answer = (html?.isEmpty == false) ? html : ans
+    }
 }
 
 struct SummaryInfo: Codable {

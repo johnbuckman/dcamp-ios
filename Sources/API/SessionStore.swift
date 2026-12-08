@@ -18,6 +18,7 @@ final class SessionStore {
     var bcLinked = false
     var showRegions = false
     var showRoasters = false
+    var offtopicOn = false
     var pingUnread = 0
     var chatUnread = 0
     var lang = "en"
@@ -190,6 +191,7 @@ final class SessionStore {
             bcLinked = b.bcLinkedBool
             showRegions = (b.showRegions ?? 0) != 0
             showRoasters = (b.showRoasters ?? 0) != 0
+            offtopicOn = b.offtopicEnabled
             pingUnread = b.pingUnread ?? 0
             chatUnread = b.chatUnread ?? 0
             lang = b.lang ?? "en"
