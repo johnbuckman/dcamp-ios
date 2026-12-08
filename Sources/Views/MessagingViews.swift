@@ -734,9 +734,15 @@ struct NewDMView: View {
         }
     }
 
-    private func isSelected(_ r: Recipient) -> Bool { selected.contains { $0.id == r.id } }
+    // Same person: by id, or by email (an owner resolved through dm_resolve changes
+    // id from "e<email>" to "p<id>", but its search row keeps the old one).
+    private func same(_ a: Recipient, _ b: Recipient) -> Bool {
+        a.id == b.id || (!(a.email ?? "").isEmpty && a.email == b.email)
+    }
+    private func isSelected(_ r: Recipient) -> Bool { selected.contains { same($0, r) } }
     private func toggle(_ r: Recipient) {
-        if isSelected(r) { selected.removeAll { $0.id == r.id }; return }
+        if isSelected(r) { selected.removeAll { same($0, r) }; return }
+        guard !busy else { return }
         guard selected.count < Self.maxPeople else { error = T("That's the limit (50 people)."); return }
         if r.personId != nil { selected.append(r); return }
         // A Decent owner not yet in dcamp: get them a dcamp id first, like the web.

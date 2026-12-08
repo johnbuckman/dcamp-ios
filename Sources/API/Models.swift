@@ -588,9 +588,9 @@ enum DcampRoute {
 
     /// Comment anchor from "?c=NN" in a route.
     static func commentID(from route: String?) -> Int? {
-        guard let route, let r = route.range(of: "c=") else { return nil }
-        let digits = route[r.upperBound...].prefix { $0.isNumber }
-        return Int(digits)
+        // the c= query parameter only ("?src=12" is not comment 12)
+        guard let route, let r = route.range(of: "[?&]c=[0-9]+", options: .regularExpression) else { return nil }
+        return Int(route[r].drop { !$0.isNumber })
     }
 }
 

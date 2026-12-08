@@ -29,6 +29,7 @@ struct PersonCardView: View {
                                 if rows.count > 5 {
                                     NavigationLink(T("See all activity")) {
                                         PersonActivityView(person: card.person) { open($0) }
+                                            .modifier(DCTextSizePreference())   // pushed inside the sheet (gotcha 16)
                                     }
                                 }
                             }
@@ -234,7 +235,9 @@ struct PersonCardView: View {
     }
 
     private func openWeb(_ url: String?) {
-        guard let url, let u = URL(string: url) else { return }
+        // The server sends shot/cocktail links root-relative ("/support/espressomachine?…",
+        // "/cocktails/…"); a bare URL(string:) has no host and openURL does nothing.
+        guard let url, !url.isEmpty, let u = AppConfig.absoluteLink(url) else { return }
         openURL(u)
     }
 
