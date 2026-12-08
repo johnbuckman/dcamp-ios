@@ -238,6 +238,36 @@ final class NewForYouStoreTests: XCTestCase {
         XCTAssertEqual(s.visibleRows.count, 30, "re-read: the next topic moves up into the 30")
     }
 
+    /// Opened from New, then Home without passing back through New: the pill refreshes
+    /// from the server, which already leaves the topic out. It must not drop twice.
+    func testAnOpenedTopicIsCountedOutOnceFromHome() async {
+        let (s, server) = store()
+        await s.load()
+        let row = s.rows[0]
+        s.noteOpened(.topic(row, mentions: []))
+        await s.refreshCount()   // the server hasn't caught up yet
+        XCTAssertEqual(s.count, 37)
+        await server.opened(row.mid)
+        await s.refreshCount()
+        XCTAssertEqual(s.count, 37, "the server's total already leaves it out")
+        XCTAssertFalse(s.rows.contains { $0.mid == row.mid })
+    }
+
+    /// A row tapped before topics arrive pushes a screen, which cancels the first load:
+    /// that is not an error, and the page loads in full when it comes back.
+    func testACancelledFirstLoadIsNotAnError() async {
+        let (s, _) = store(latency: .milliseconds(500))
+        let first = Task { await s.load() }
+        try? await Task.sleep(for: .milliseconds(150))
+        first.cancel()
+        await first.value
+        XCTAssertNil(s.loadError, "no 'cancelled' banner")
+        XCTAssertFalse(s.loaded, "so Back loads in full, not in place")
+        await s.load()
+        XCTAssertTrue(s.loaded)
+        XCTAssertEqual(s.rows.count, 30)
+    }
+
     func testRefreshInPlaceKeepsLoadedPages() async {
         let (s, _) = store()
         await s.load()

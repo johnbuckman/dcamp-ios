@@ -149,12 +149,21 @@ final class NewForYouStore {
 
     /// The pill's count. Topics come from a one-row page, or from up to 200 rows when
     /// there are mentions to match against them. A failure keeps the last count.
+    /// Rows hidden here (opened, say) that the server no longer lists are dropped, so
+    /// the server's lower total isn't reduced for them a second time.
     func refreshCount() async {
         _ = await loadExtras()
-        let limit = mentions.isEmpty ? 1 : 200
+        let hiddenRows = rows.filter { isHidden(.topic($0, mentions: [])) }
+        // Enough rows to see past the loaded ones (with room for newer topics above them).
+        let limit = min(200, max(mentions.isEmpty ? 1 : 200, hiddenRows.isEmpty ? 1 : rows.count + 20))
         guard let page = try? await api.newForYou(limit: limit) else { return }
         serverTotal = page.totalTopics ?? 0
-        if limit > 1 { countedTopicMids = Set(page.items.map(\.mid)) }
+        if !mentions.isEmpty { countedTopicMids = Set(page.items.map(\.mid)) }
+        if !hiddenRows.isEmpty, limit > 1 {
+            let listed = Set(page.items.map(\.mid))
+            let gone = Set(hiddenRows.map(\.mid)).subtracting(listed)
+            rows.removeAll { gone.contains($0.mid) }
+        }
     }
 
     /// First page (open, pull to refresh, Retry). Held marks go out first, so the
@@ -179,7 +188,8 @@ final class NewForYouStore {
             loaded = true
         } catch {
             _ = await extrasFailure
-            if gen == generation { loadError = error.localizedDescription }
+            // Leaving the page (into a row tapped early) cancels this: not an error.
+            if gen == generation, !Task.isCancelled { loadError = error.localizedDescription }
         }
     }
 
@@ -212,7 +222,7 @@ final class NewForYouStore {
             loadError = extras
         } catch {
             _ = await extrasFailure
-            if gen == generation { loadError = error.localizedDescription }   // keeps the rows, offers Retry
+            if gen == generation, !Task.isCancelled { loadError = error.localizedDescription }   // keeps the rows, offers Retry
         }
     }
 

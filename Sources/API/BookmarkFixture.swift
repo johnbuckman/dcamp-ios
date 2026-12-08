@@ -77,8 +77,13 @@ actor BookmarkFixtureServer {
                          && NewForYouFixtureServer.isOn:
             // New merges mentions and DMs, so the bell and the DM list's unread counts
             // keep state in the New fixture. Only for New's tests (DCAMP_NEW_TEST): other
-            // tests rely on the plain fixture leaving these unanswered.
+            // tests rely on the plain fixture leaving activity_feed unanswered.
             return try await NewForYouFixtureServer.shared.data(action, params)
+        case "activity_read":
+            return Data(#"{"ok":true}"#.utf8)
+        case "dm_conversations":
+            // A 1:1 whose last message has a translation, and a group of four.
+            return Data(##"{"ok":true,"has_more":0,"conversations":[{"id":7,"last_at":1790006000,"last":"<p>Bonjour à tous</p>","last_tr":"Hello everyone","last_id":100,"unread":0,"members":[{"id":-6,"name":"Other member","initials":"OM","avatar_color":"#2563eb"}]},{"id":8,"last_at":1790005000,"last":"<p>Group plans</p>","last_tr":"","last_id":90,"unread":2,"members":[{"id":-6,"name":"Other member","initials":"OM","avatar_color":"#2563eb"},{"id":-7,"name":"Third person","initials":"TP","avatar_color":"#b45309"},{"id":-8,"name":"Fourth person","initials":"FP","avatar_color":"#0f9c7c"},{"id":-9,"name":"Fifth person","initials":"FI","avatar_color":"#7c3aed"}]}]}"##.utf8)
         case "message":
             let mid = Int(params["id"] ?? "") ?? 100
             await NewForYouFixtureServer.shared.opened(mid)

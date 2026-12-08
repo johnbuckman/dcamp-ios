@@ -55,7 +55,8 @@ struct NewForYouView: View {
         #endif
         // .task re-runs each time the page reappears (Back from a topic).
         .task {
-            if visited { await store.refreshInPlace() } else { visited = true; await store.load() }
+            // A first load cut short (a row tapped before topics arrived) loads again in full.
+            if visited && store.loaded { await store.refreshInPlace() } else { visited = true; await store.load() }
             reclaimFocus += 1
         }
         // Leaving (Back to home, or into a topic) sends the held marks.
