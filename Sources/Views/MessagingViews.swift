@@ -257,7 +257,11 @@ struct ChatView: View {
                                         Menu {
                                             Button { editingLine = line } label: { Label(T("Edit"), systemImage: "pencil") }
                                             Button(role: .destructive) { deleteLine(line.id) } label: { Label(T("Delete"), systemImage: "trash") }
-                                        } label: { Image(systemName: "ellipsis").foregroundStyle(Color.dcMuted).padding(4) }
+                                        } label: {   // full-size tap target (see ThreadDetailView.commentMenu)
+                                            Image(systemName: "ellipsis").foregroundStyle(Color.dcMuted)
+                                                .frame(minWidth: 44, minHeight: 32).contentShape(Rectangle())
+                                        }
+                                        .fixedSize()
                                     }
                                 }
                                 .padding(.top, g.continuation ? 0 : 6)

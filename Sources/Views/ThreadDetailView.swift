@@ -407,8 +407,12 @@ struct ThreadDetailView: View {
                 Button(role: .destructive) { pendingDeleteComment = c } label: { Label(T("Delete"), systemImage: "trash") }
             }
         } label: {
-            Image(systemName: "ellipsis").dcFont(size: 15).foregroundStyle(Color.dcMuted).padding(4)
+            // A full-size tap target that the author line beside it can't squeeze: on
+            // iOS 27 the 24x14pt button never opened its menu.
+            Image(systemName: "ellipsis").dcFont(size: 15).foregroundStyle(Color.dcMuted)
+                .frame(minWidth: 44, minHeight: 32).contentShape(Rectangle())
         }
+        .fixedSize()
         .accessibilityIdentifier("comment-actions-\(c.id)")
     }
 
