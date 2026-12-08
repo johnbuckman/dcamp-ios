@@ -218,12 +218,8 @@ final class FixtureImageProtocol: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == host }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
-    /// Every picture asked for, in order (tests read it from the log).
-    nonisolated(unsafe) private(set) static var requested: [String] = []
-
     override func startLoading() {
         let url = request.url!
-        Self.requested.append(url.lastPathComponent)
         FileHandle.standardError.write(Data("FIXTURE-IMAGE requested \(url.lastPathComponent)\n".utf8))
         let n = Int(url.lastPathComponent.filter(\.isNumber)) ?? 1026
         let delay = BookmarkFixture.photoEveryReply || n >= 2000 ? 0.3 : 1.0 + Double(max(n - 1026, 0)) * 0.4
