@@ -7,7 +7,8 @@ import Foundation
 /// move forward; opening a topic (`message`) marks it read.
 ///
 /// `DCAMP_NEW_TEST`: populated (default) | empty | error (the list fails) |
-/// read-error (marks fail) | late (a reply lands on topic 101 just before the first mark).
+/// read-error (marks fail) | late (a reply lands on topic 101 just before the first mark) |
+/// many (236 topics, for a three-digit count).
 actor NewForYouFixtureServer {
     static let shared = NewForYouFixtureServer()
 
@@ -51,7 +52,7 @@ actor NewForYouFixtureServer {
         ]
         // Filler to make a second page. 327 and 328 share a second and land on rows 30
         // and 31, either side of the first page's end (the cursor's tie case).
-        for i in 0..<33 {
+        for i in 0..<(mode == "many" ? 233 : 33) {     // many: a three-digit count
             let mid = 301 + i
             let at = mid == 328 ? now - 7200 - 26 * 60 : now - 7200 - i * 60
             t.append(Topic(mid: mid, subject: "Fixture topic \(mid)", latestAt: at, unread: 1 + i % 4, isNew: i % 5 == 0,

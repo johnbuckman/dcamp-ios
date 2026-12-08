@@ -19,7 +19,9 @@ struct NewForYouView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if rows.isEmpty {
+                // Rows marked away while a page is still unloaded keep the list (and its
+                // Load more): that isn't caught up.
+                if rows.isEmpty && !store.canLoadMore {
                     if let error = store.loadError, !store.loading {
                         ContentUnavailableView {
                             Label(T("Couldn't load New"), systemImage: "exclamationmark.triangle")
@@ -29,7 +31,7 @@ struct NewForYouView: View {
                             Button(T("Try again")) { Task { await store.load() } }
                                 .accessibilityIdentifier("new-retry")
                         }
-                    } else if store.loaded && !store.loading {
+                    } else if store.isCaughtUp && !store.loading {
                         ContentUnavailableView(T("You’re all caught up"), systemImage: "checkmark.circle",
                                                description: Text(T("Topics with posts you haven't read will appear here.")))
                     } else {
@@ -44,8 +46,9 @@ struct NewForYouView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    if !rows.isEmpty && store.snapshot != nil {
+                    if (!rows.isEmpty || store.canLoadMore) && store.snapshot != nil {
                         Button(T("Mark all read")) { Task { await store.markAll() } }
+                            .disabled(store.loading)
                             .accessibilityIdentifier("new-mark-all")
                     }
                 }
@@ -76,7 +79,14 @@ struct NewForYouView: View {
             }
             .task { await store.load() }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .background { Task { await store.flush() } }
+                guard phase == .background, !store.held.isEmpty else { return }
+                // Ask for time to finish the send; if it doesn't finish the topics just
+                // stay unread.
+                let bg = UIApplication.shared.beginBackgroundTask(withName: "new-for-you-marks")
+                Task {
+                    await store.flush()
+                    UIApplication.shared.endBackgroundTask(bg)
+                }
             }
         }
     }
@@ -106,7 +116,7 @@ struct NewForYouView: View {
                 Button { Task { await store.loadMore() } } label: {
                     HStack { Spacer(); Label(T("Load more"), systemImage: "chevron.down"); Spacer() }
                 }
-                .disabled(store.loadingMore)
+                .disabled(store.loadingMore || store.loading)
                 .accessibilityIdentifier("new-load-more")
             }
         }

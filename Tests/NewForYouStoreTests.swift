@@ -6,8 +6,8 @@ import XCTest
 /// encoding and envelope checks run.
 @MainActor
 final class NewForYouStoreTests: XCTestCase {
-    private func store(_ mode: String = "populated") -> (NewForYouStore, NewForYouFixtureServer) {
-        let server = NewForYouFixtureServer(mode: mode, latency: .zero)
+    private func store(_ mode: String = "populated", latency: Duration = .zero) -> (NewForYouStore, NewForYouFixtureServer) {
+        let server = NewForYouFixtureServer(mode: mode, latency: latency)
         FixtureProtocol.server = server
         let cfg = URLSessionConfiguration.ephemeral
         cfg.protocolClasses = [FixtureProtocol.self]
@@ -160,6 +160,60 @@ final class NewForYouStoreTests: XCTestCase {
             XCTFail("the avatar menu must be able to report the New step failing")
         } catch {}
         XCTAssertEqual(s.count, 36)
+    }
+
+    // MARK: Audit fixes
+
+    func testRowsStayHiddenWhileTheirMarkIsSent() async throws {
+        let (s, _) = store(latency: .milliseconds(300))
+        await s.load()
+        let row = s.rows[0]
+        s.mark(row)
+        let sending = Task { await s.flush() }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(s.visibleRows.contains(row), "no flash back while it's being sent")
+        XCTAssertEqual(s.count, 35)
+        s.mark(row)                                   // a second swipe can't double-count it
+        await sending.value
+        XCTAssertFalse(s.visibleRows.contains(row))
+        XCTAssertEqual(s.count, 35)
+    }
+
+    func testNotCaughtUpWhileAPageIsLeft() async {
+        let (s, _) = store()
+        await s.load()
+        s.rows.forEach { s.mark($0) }
+        XCTAssertTrue(s.visibleRows.isEmpty)
+        XCTAssertTrue(s.canLoadMore)
+        XCTAssertFalse(s.isCaughtUp, "six topics are still on page 2")
+        await s.loadMore()
+        XCTAssertEqual(s.visibleRows.count, 6)
+    }
+
+    func testALoadMoreAnsweringAfterMarkAllIsDropped() async throws {
+        let (s, _) = store(latency: .milliseconds(200))
+        await s.load()
+        let more = Task { await s.loadMore() }
+        try await Task.sleep(for: .milliseconds(20))
+        await s.markAll()
+        await more.value
+        XCTAssertTrue(s.rows.isEmpty, "the old page 2 must not come back")
+        XCTAssertFalse(s.canLoadMore)
+        XCTAssertTrue(s.isCaughtUp)
+    }
+
+    func testMarkEverythingReportsAFailedFlush() async {
+        let (s, _) = store()
+        await s.load()
+        s.mark(s.rows[0])
+        FixtureProtocol.server = NewForYouFixtureServer(mode: "read-error", latency: .zero)
+        do {
+            try await s.markEverything()
+            XCTFail("a held mark that fails to send must be reported")
+        } catch {
+            XCTAssertEqual((error as? DcampAPI.APIError)?.code, "flush")
+        }
+        XCTAssertNil(s.actionError, "reported by the caller, not again on the next open")
     }
 
     func testOpeningATopicMarksItRead() async {

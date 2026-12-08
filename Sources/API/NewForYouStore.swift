@@ -30,6 +30,10 @@ final class NewForYouStore {
     var actionError: String?
     /// Rows marked read in this window and not yet sent, oldest first.
     private(set) var held: [NewForYouItem] = []
+    /// Marks being sent right now: still hidden and counted out until the answer.
+    private(set) var inFlight: Set<Int> = []
+    /// Bumped by each first-page load and Mark all read; an older answer is dropped.
+    private var generation = 0
 
     /// Each mark is its own undo group ("Undo Mark Read"); the window's first-responder
     /// view hands this to shake-to-undo and the Mac's Edit ▸ Undo.
@@ -43,15 +47,17 @@ final class NewForYouStore {
 
     init(api: DcampAPI = .shared) { self.api = api }
 
-    /// Rows to show: the loaded ones minus held marks.
+    /// Rows to show: the loaded ones minus held and in-flight marks.
     var visibleRows: [NewForYouItem] {
-        let hidden = Set(held.map(\.mid))
+        let hidden = Set(held.map(\.mid)).union(inFlight)
         return rows.filter { !hidden.contains($0.mid) }
     }
 
     /// The pill's number: topics with unread posts, less the ones marked here.
-    var count: Int { max((serverTotal ?? 0) - held.count, 0) }
+    var count: Int { max((serverTotal ?? 0) - held.count - inFlight.count, 0) }
     var canLoadMore: Bool { cursor != nil }
+    /// Nothing left to show: loaded, no rows, no further page, no error.
+    var isCaughtUp: Bool { loaded && loadError == nil && visibleRows.isEmpty && !canLoadMore }
 
     // MARK: - Loading
 
@@ -65,10 +71,13 @@ final class NewForYouStore {
     /// server's answer already leaves them out.
     func load() async {
         await flush()
+        generation += 1
+        let gen = generation
         loading = true
-        defer { loading = false }
+        defer { if gen == generation { loading = false } }
         do {
             let page = try await api.newForYou(limit: Self.pageSize)
+            guard gen == generation else { return }     // a newer load or Mark all read won
             rows = page.items
             cursor = page.nextCursor
             snapshot = page.snapshot
@@ -76,24 +85,26 @@ final class NewForYouStore {
             loadError = nil
             loaded = true
         } catch {
-            loadError = error.localizedDescription
+            if gen == generation { loadError = error.localizedDescription }
         }
     }
 
     /// The next page, after the last row loaded. A row already shown is never repeated.
     func loadMore() async {
         guard let cursor, !loadingMore, !loading else { return }
+        let gen = generation
         loadingMore = true
         defer { loadingMore = false }
         do {
             let page = try await api.newForYou(limit: Self.pageSize, before: cursor)
+            guard gen == generation else { return }     // the list was reloaded or cleared meanwhile
             let have = Set(rows.map(\.mid))
             rows += page.items.filter { !have.contains($0.mid) }
             self.cursor = page.nextCursor
             if let total = page.totalTopics { serverTotal = total }
             loadError = nil
         } catch {
-            loadError = error.localizedDescription
+            if gen == generation { loadError = error.localizedDescription }
         }
     }
 
@@ -101,7 +112,7 @@ final class NewForYouStore {
 
     /// Hide a row and hold its mark until the next flush. Undoable.
     func mark(_ item: NewForYouItem) {
-        guard !held.contains(where: { $0.mid == item.mid }) else { return }
+        guard !held.contains(where: { $0.mid == item.mid }), !inFlight.contains(item.mid) else { return }
         held.append(item)
         undoManager.beginUndoGrouping()
         undoManager.registerUndo(withTarget: self) { store in
@@ -117,20 +128,26 @@ final class NewForYouStore {
     }
 
     /// Send held marks in one request, each up to the `latest_at` its row showed.
-    /// Undo can't take them back after this. On failure they're dropped, so the rows
-    /// show again (still unread on the server) and `actionError` says so.
-    func flush() async {
-        guard !held.isEmpty else { return }
+    /// Undo can't take them back after this; the rows stay hidden while it's sent. On
+    /// failure the rows show again (still unread on the server), `actionError` says so,
+    /// and the error is returned.
+    @discardableResult
+    func flush() async -> String? {
+        guard !held.isEmpty else { return nil }
         let batch = held
         let mids = Set(batch.map(\.mid))
         held.removeAll { mids.contains($0.mid) }
+        inFlight.formUnion(mids)
         undoManager.removeAllActions()
+        defer { inFlight.subtract(mids) }
         do {
             try await api.newForYouRead(batch)
             rows.removeAll { mids.contains($0.mid) }
             if let t = serverTotal { serverTotal = max(t - batch.count, 0) }
+            return nil
         } catch {
             actionError = error.localizedDescription
+            return actionError
         }
     }
 
@@ -138,6 +155,8 @@ final class NewForYouStore {
     func markAll() async {
         await flush()
         guard let snapshot else { return }
+        generation += 1                                  // drop any load still answering
+        loading = false
         do {
             try await api.newForYouReadAll(through: snapshot)
             rows = []
@@ -151,12 +170,16 @@ final class NewForYouStore {
     /// The avatar menu's Mark everything as read: a fresh snapshot, then everything up
     /// to it. Throws so the caller can say the New part failed.
     func markEverything() async throws {
-        await flush()
+        if let failed = await flush() {
+            actionError = nil                            // the caller reports it
+            throw DcampAPI.APIError(message: failed, code: "flush")
+        }
         let page = try await api.newForYou(limit: 1)
         guard let through = page.snapshot else {
             throw DcampAPI.APIError(message: T("Couldn't mark New as read."), code: "snapshot")
         }
         try await api.newForYouReadAll(through: through)
+        generation += 1
         rows = []
         cursor = nil
         serverTotal = 0

@@ -164,6 +164,26 @@ final class NewForYouUITests: XCTestCase {
         pill(app, is: "New, 35")
     }
 
+    func testAFailedSendAfterClosingIsReportedOnHome() {
+        let app = launch(mode: "read-error")
+        pill(app, is: "New, 36")
+        app.buttons["new-for-you"].tap()
+        let r = row(app, 101)
+        XCTAssertTrue(r.waitForExistence(timeout: 8))
+        r.swipeLeft()
+        let markRead = app.buttons["Mark read"]
+        if markRead.waitForExistence(timeout: 2) { markRead.tap() }
+        XCTAssertTrue(r.waitForNonExistence(timeout: 5))
+        app.buttons["new-done"].tap()
+        let alert = app.alerts["Couldn't mark as read"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 8), "said when it fails, not on the next open")
+        alert.buttons["OK"].tap()
+        pill(app, is: "New, 36")
+        app.buttons["new-for-you"].tap()
+        XCTAssertTrue(row(app, 101).waitForExistence(timeout: 8), "still unread")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "no stale error on open")
+    }
+
     /// Shake to undo in the real window. The simulator can't be shaken from XCUITest, so
     /// this runs only when the shell sends the shake signal alongside it:
     /// `TEST_RUNNER_DCAMP_SHAKE_TEST=1 xcodebuild test …` while looping

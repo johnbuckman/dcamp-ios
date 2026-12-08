@@ -216,6 +216,7 @@ struct ForumsHomeView: View {
                 if newCount > 0 { UnreadPip(count: newCount, color: .red, fontSize: 11) }
                 Text(T("New"))
             }
+            .fixedSize()
             .dcFont(size: 14, weight: .semibold).foregroundStyle(Color.dcInk)
             .padding(.horizontal, 12).padding(.vertical, 6)
             .background(Color.dcPanel, in: Capsule())
@@ -395,7 +396,10 @@ struct UnreadPip: View {
     var onOpen: (() -> Void)? = nil
 
     private var pip: some View {
+        // Never truncate a count: on the Mac (drawn at 77%) a sub-point rounding of the
+        // width it measured turned "236" into "2…".
         Text("\(count)").dcFont(size: fontSize, weight: .bold).foregroundStyle(.white)
+            .lineLimit(1).fixedSize()
             .padding(.horizontal, 6).padding(.vertical, 1)
             .background(color, in: Capsule())
     }

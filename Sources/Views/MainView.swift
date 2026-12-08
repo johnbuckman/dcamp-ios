@@ -84,6 +84,13 @@ struct MainView: View {
             PersonCardView(personID: ref.id).environment(session).environment(router)
         }
         .dcSheet(isPresented: $showHelp) { HelpView() }
+        // A mark sent as the New window closed can fail after it's gone: say so here.
+        .alert(T("Couldn't mark as read"), isPresented: Binding(get: { newStore.actionError != nil && !showNew },
+                                                             set: { if !$0 { newStore.actionError = nil } })) {
+            Button(T("OK"), role: .cancel) {}
+        } message: {
+            Text(newStore.actionError ?? "")
+        }
         .dcSheet(isPresented: $showNew, onDismiss: {
             Task { await newStore.windowClosed() }      // send held marks, re-read the count
             // push AFTER the sheet is gone (pushing mid-dismiss is dropped — gotcha 7)
