@@ -240,6 +240,16 @@ extension DcampAPI {
     func projectLeave(id: Int) async { _ = try? await rawData("project_leave", ["id": String(id)]) }
 
 
+    // MARK: - Mute a thread (the thread's ⋯ menu)
+
+    /// Mute / unmute a thread: no notifications, left out of your summaries.
+    /// Returns the new muted + following state, or nil if the call failed.
+    func threadMute(messageID: Int, mute: Bool) async -> (muted: Bool, following: Bool)? {
+        struct R: Codable { var muted: Int?; var following: Int? }
+        guard let r: R = try? await call("thread_mute", ["id": String(messageID), "mute": mute ? "1" : "0"]) else { return nil }
+        return (r.muted == 1, r.following == 1)
+    }
+
     // MARK: - Mark all read (home card unread-count menu)
     //
     // No dedicated server action: these reuse what already clears each pip.
