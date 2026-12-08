@@ -81,7 +81,6 @@ struct SummarizeBar<Extra: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             FlowLayout(hSpacing: 10, vSpacing: 8) {
-                Image(systemName: "sparkles").foregroundStyle(.yellow)
                 Menu {
                     if let n = daysSinceVisit {
                         Button(Self.visitLabel(n)) { pick(.visit) }

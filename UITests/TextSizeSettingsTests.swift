@@ -27,7 +27,7 @@ final class TextSizeSettingsTests: XCTestCase {
         let smallMeta = meta.frame.height
         app.buttons["Done"].tap()
 
-        app.buttons["open-settings"].tap()
+        app.buttons["open-account-menu"].tap(); app.buttons["open-settings"].tap()
         choose("Extra extra large")
         app.buttons["open-notifications"].tap()
         XCTAssertTrue(title.waitForExistence(timeout: 5))
@@ -71,7 +71,7 @@ final class TextSizeSettingsTests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         let largeHeight = title.frame.height
         app.buttons["chevron.backward"].tap()
-        app.buttons["open-settings"].tap()
+        app.buttons["open-account-menu"].tap(); app.buttons["open-settings"].tap()
         let picker = app.buttons["text-size-picker"]
         if !picker.isHittable { app.swipeUp() }
         picker.tap()
@@ -85,7 +85,7 @@ final class TextSizeSettingsTests: XCTestCase {
         XCTAssertLessThan(title.frame.height, largeHeight * 0.8)
 
         app.buttons["chevron.backward"].tap()
-        app.buttons["open-settings"].tap()
+        app.buttons["open-account-menu"].tap(); app.buttons["open-settings"].tap()
         if !picker.isHittable { app.swipeUp() }
         picker.tap()
         app.buttons["Follow iOS"].tap()

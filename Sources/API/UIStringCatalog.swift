@@ -357,7 +357,7 @@ enum UIStringCatalog {
         "This result can’t be opened.",
         "THREAD",
         "Tap “Show original text” on any post to see what was originally written.",
-        "Tap ✨ Summarize on the home, a forum, a thread, or chat for an AI digest.",
+        "Tap Summarize on the home, a forum, a thread, or chat for an AI digest.",
         "Test",
         "The Chat Room is a live, flat conversation for Decent owners.",
         "The Problems board tracks issues with an Unsolved / Solved / Closed status.",

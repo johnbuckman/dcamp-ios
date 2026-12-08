@@ -288,10 +288,24 @@ private struct DcampChrome: ViewModifier {
     @Binding var showHelp: Bool
     let openSearch: () -> Void
     @Environment(SessionStore.self) private var session
+    @State private var confirmMarkAll = false
 
     func body(content: Content) -> some View {
         content
             .background(Color.dcBg)
+            .confirmationDialog(T("Mark everything as read?"), isPresented: $confirmMarkAll, titleVisibility: .visible) {
+                Button(T("Mark all read")) {
+                    Task {
+                        await DcampAPI.shared.markEverythingRead(forumIDs: session.boards.map(\.id))
+                        await session.refresh()
+                        await notifStore.refreshUnread()
+                        NotificationCenter.default.post(name: .dcampMarkedAllRead, object: nil)
+                    }
+                }
+                Button(T("Cancel"), role: .cancel) {}
+            } message: {
+                Text(T("This clears the unread counts on every forum, the chat room, your direct messages and the bell."))
+            }
             // Custom top bar (not the system navigation toolbar): the brand must render
             // FLAT — never inside the iOS 26 glass pill that reads as a tappable button
             // (John: the top-left is not a button and must never look like one). The bell
@@ -330,10 +344,18 @@ private struct DcampChrome: ViewModifier {
             .buttonStyle(.plain)
             .accessibilityLabel(T("Bookmarks"))
             .accessibilityIdentifier("open-bookmarks")
-            Button { showAccount = true } label: { Avatar(person: session.me, size: 28) }
+            // The avatar opens a menu like the web's picture menu: My settings, then
+            // Mark all read (it was a button on the home page until 1.30).
+            Menu {
+                Button { showAccount = true } label: { Label(T("My settings"), systemImage: "gearshape") }
+                    .accessibilityIdentifier("open-settings")
+                Button { confirmMarkAll = true } label: { Label(T("Mark all read"), systemImage: "checkmark") }
+            } label: { Avatar(person: session.me, size: 28) }
+                .menuStyle(.button)
                 .buttonStyle(.plain)
-                .accessibilityLabel(T("My settings"))
-                .accessibilityIdentifier("open-settings")
+                .menuIndicator(.hidden)
+                .accessibilityLabel(T("Your account"))
+                .accessibilityIdentifier("open-account-menu")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -550,4 +572,10 @@ struct AccountSheet: View {
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(T("Done")) { dismiss() } } }
         }
     }
+}
+
+
+extension Notification.Name {
+    /// Posted after the avatar menu's "Mark all read" so the home page re-reads its DM count.
+    static let dcampMarkedAllRead = Notification.Name("dcampMarkedAllRead")
 }

@@ -91,7 +91,7 @@ private enum HelpContent {
             T("Report someone to the moderators."),
         ]),
         HelpSection(icon: "sparkles.rectangle.stack", title: T("Summaries"), points: [
-            T("Tap ✨ Summarize on the home, a forum, a thread, or chat for an AI digest."),
+            T("Tap Summarize on the home, a forum, a thread, or chat for an AI digest."),
             T("Choose how far back — since your last visit or a number of days."),
             T("The home summary highlights where you were mentioned."),
             T("Get summaries by email daily, weekly, or monthly, and email yourself a sample."),
