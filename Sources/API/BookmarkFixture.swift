@@ -132,6 +132,13 @@ actor BookmarkFixtureServer {
             return Data(##"{"ok":true,"groups":[{"type":"message","subject":"Bookmark fixture post","snippet":"A post for testing the bookmark menu.","route":"#/message/100","count":2,"new":1,"last_at":\##(now - 3600),"reactors":[{"person":{"id":-6,"name":"Other member"},"content":"&#x1F44D;","new":1,"created_at":\##(now - 3600)},{"person":{"id":-7,"name":"Third member"},"content":"Great tip","new":0,"created_at":\##(now - 86400)}]},{"type":"comment","subject":"Grinder settings","route":"#/message/100?c=12","count":1,"new":0,"last_at":\##(now - 172800),"reactors":[{"person":{"id":-6,"name":"Other member"},"content":"fa:star","new":0}]}]}"##.utf8)
         case "activity_read":
             return Data(#"{"ok":true}"#.utf8)
+        case "activity_feed" where BookmarkFixture.mode.hasPrefix("activity"):
+            // activity: one unread mention + read history; activity-caught-up: read history only.
+            // Some numbers come as strings and one row is malformed, as a lenient decode must allow.
+            let now = Int(Date().timeIntervalSince1970)
+            let unread = BookmarkFixture.mode == "activity"
+                ? ##"{"kind":"mention","subject":"Unread fixture mention","route":"#/message/100","created_at":\##(now - 600),"read":0,"ids":"901","actor":{"id":-6,"name":"Other member"}},"## : ""
+            return Data(##"{"ok":true,"unread":"\##(unread.isEmpty ? 0 : 1)","items":[\##(unread){"kind":"comment_own","subject":"Read fixture reply","route":"#/message/100?c=12","created_at":"\##(now - 86400)","read":"1","more":"2","ids":902,"actor":{"id":-6,"name":"Other member"}},{"kind":"dm","subject":"Read fixture message","route":"#/pings/7","created_at":\##(now - 172800),"read":1,"ids":"903"},"not a row"]}"##.utf8)
         case "search":
             // One DM hit, in the server's real shape: type "ping", linked to its message.
             return Data(##"{"ok":true,"results":[{"type":"ping","id":5,"title":"Other member","snippet":"DM 5: conversation history.","link":"#/pings/7?m=5","created_at":1790000300,"score":1}],"people":[],"forums":[],"experts":[]}"##.utf8)

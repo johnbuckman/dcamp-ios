@@ -14,17 +14,31 @@ import SwiftUI
     }
 }
 
-/// Notification inbox = the recent-activity feed (same list + read state as the
-/// web's top-bar bell): unread first (dotted), then an "Earlier" separator and the
-/// read history. Tapping a row marks it read and hands its route to `onOpen`.
+/// The bell and "Recent activity", like the web (dcamp.js fillBell / #/activity). Both read the
+/// recent-activity feed (same list + read state as the web). The bell shows only the UNREAD
+/// rows: "You're all caught up" when there are none, and "See all activity" at the bottom opens
+/// the full feed: unread first (dotted), then an "Earlier" separator and the read history.
+/// The home page's Recent activity button opens the full feed directly. Tapping a row marks it
+/// read and hands its route to `onOpen`.
 struct NotificationsView: View {
     let store: NotificationsStore
     var onOpen: (String) -> Void
+    /// Show the whole feed (Recent activity) rather than the bell's unread rows. A binding, not
+    /// a value seeded into @State: the sheet's content is built before the presenter sets it.
+    @Binding var showAll: Bool
 
     @Environment(\.dismiss) private var dismiss
 
+    init(store: NotificationsStore, showAll: Binding<Bool>, onOpen: @escaping (String) -> Void) {
+        self.store = store
+        self.onOpen = onOpen
+        _showAll = showAll
+    }
+
+    private var rows: [ActivityItem] { showAll ? store.feed : store.feed.filter { !$0.isRead } }
+
     private var firstReadID: String? {
-        guard store.feed.contains(where: { !$0.isRead }) else { return nil }
+        guard showAll, store.feed.contains(where: { !$0.isRead }) else { return nil }
         return store.feed.first(where: { $0.isRead })?.id
     }
 
@@ -33,13 +47,25 @@ struct NotificationsView: View {
             Group {
                 if store.feed.isEmpty && store.loadingFeed {
                     ProgressView()
-                } else if store.feed.isEmpty {
-                    ContentUnavailableView(T("You’re all caught up"),
-                                           systemImage: "bell.slash",
-                                           description: Text(T("New mentions, replies and messages will appear here.")))
+                } else if store.feed.isEmpty, let error = store.feedError {
+                    // never a false "all caught up": say the feed didn't load
+                    ContentUnavailableView {
+                        Label(T("Couldn't load recent activity"), systemImage: "exclamationmark.triangle")
+                    } description: { Text(error) } actions: {
+                        Button(T("Try again")) { Task { await store.loadFeed() } }.disabled(store.loadingFeed)
+                    }
+                    .accessibilityIdentifier("activity-load-error")
+                } else if rows.isEmpty {
+                    if showAll {
+                        ContentUnavailableView(T("No recent activity yet."), systemImage: "clock.arrow.circlepath")
+                    } else {
+                        ContentUnavailableView(T("You’re all caught up"),
+                                               systemImage: "bell.slash",
+                                               description: Text(T("New mentions, replies and messages will appear here.")))
+                    }
                 } else {
                     List {
-                        ForEach(store.feed) { item in
+                        ForEach(rows) { item in
                             if item.id == firstReadID {
                                 Text(T("Earlier")).font(.caption.weight(.bold)).foregroundStyle(.secondary)
                                     .textCase(.uppercase).listRowSeparator(.hidden)
@@ -47,7 +73,7 @@ struct NotificationsView: View {
                             Button { open(item) } label: { ActivityRow(item: item) }
                                 .buttonStyle(.plain)
                         }
-                        if store.canLoadMore {
+                        if showAll && store.canLoadMore {
                             Button {
                                 Task { await store.loadFeed(limit: store.feedLimit + 80) }
                             } label: {
@@ -60,7 +86,24 @@ struct NotificationsView: View {
                     .refreshable { await store.loadFeed() }
                 }
             }
-            .navigationTitle(T("Notifications"))
+            .safeAreaInset(edge: .bottom) {
+                if !showAll {
+                    // the web bell's footer: always there, caught up or not
+                    VStack(spacing: 0) {
+                        Divider()
+                        Button { withAnimation { showAll = true } } label: {
+                            Label(T("See all activity"), systemImage: "clock.arrow.circlepath")
+                                .font(.body.weight(.semibold)).foregroundStyle(Color.dcAccent)
+                                .frame(maxWidth: .infinity).padding(.vertical, 14)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("see-all-activity")
+                    }
+                    .background(.bar)
+                }
+            }
+            .navigationTitle(showAll ? T("Recent activity") : T("Notifications"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

@@ -589,6 +589,43 @@ struct ActivityFeedResult: Codable {
     var unread: Int?
 }
 
+// The feed is read leniently: a row the app can't read is skipped, and numbers may arrive
+// as strings. A strict decode failed the WHOLE feed on one odd row, which the bell then
+// showed as "You're all caught up".
+extension ActivityFeedResult {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try? c.decodeIfPresent(Bool.self, forKey: .ok)
+        items = ((try? c.decodeIfPresent([Lenient<ActivityItem>].self, forKey: .items)) ?? nil)?.compactMap(\.value) ?? []
+        unread = ActivityItem.looseInt(c, .unread)
+    }
+}
+
+extension ActivityItem {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try? c.decodeIfPresent(String.self, forKey: .kind)
+        subject = try? c.decodeIfPresent(String.self, forKey: .subject)
+        route = try? c.decodeIfPresent(String.self, forKey: .route)
+        createdAt = Self.looseInt(c, .createdAt)
+        preview = try? c.decodeIfPresent(String.self, forKey: .preview)
+        read = Self.looseInt(c, .read)
+        more = Self.looseInt(c, .more)
+        // a single id may come as a number
+        ids = (try? c.decodeIfPresent(String.self, forKey: .ids)) ?? Self.looseInt(c, .ids).map(String.init)
+        actor = try? c.decodeIfPresent(Person.self, forKey: .actor)
+    }
+
+    /// An int sent as a number, a numeric string or a bool; nil when absent or unreadable.
+    static func looseInt<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) -> Int? {
+        if let i = try? c.decodeIfPresent(Int.self, forKey: key) { return i }
+        if let d = try? c.decodeIfPresent(Double.self, forKey: key) { return Int(d) }
+        if let s = try? c.decodeIfPresent(String.self, forKey: key) { return Int(s.trimmingCharacters(in: .whitespaces)) }
+        if let b = try? c.decodeIfPresent(Bool.self, forKey: key) { return b ? 1 : 0 }
+        return nil
+    }
+}
+
 struct ActivityUnreadResult: Codable {
     var ok: Bool?
     var unread: Int?
