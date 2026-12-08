@@ -5,10 +5,10 @@ import XCTest
 /// BookmarkFixture.swift: thread-load-error fails the first `message` call, thread-reload-error
 /// every call after the first, thread-auth-lost answers "Please log in…".
 final class ThreadLoadErrorUITests: XCTestCase {
-    private func launch(_ mode: String) -> XCUIApplication {
+    private func launch(_ mode: String, screen: String = "thread") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DCAMP_BOOKMARKS_TEST"] = mode
-        app.launchEnvironment["DCAMP_BOOKMARKS_SCREEN"] = "thread"
+        app.launchEnvironment["DCAMP_BOOKMARKS_SCREEN"] = screen
         app.launch()
         return app
     }
@@ -20,9 +20,23 @@ final class ThreadLoadErrorUITests: XCTestCase {
         // The topic also retries by itself every 3 s, and that can land before the tap: either
         // way it must recover. (The fixture fails only the first call, so whichever comes next works.)
         let retry = app.buttons["Try again"]
+        XCTAssertTrue(retry.exists, "the error offers Try again")
         if retry.exists && retry.isHittable { retry.tap() }
         XCTAssertTrue(app.staticTexts["thread-subject"].waitForExistence(timeout: 10), "the topic loads after the error")
         XCTAssertFalse(app.staticTexts["Couldn’t load this thread"].exists)
+    }
+
+    /// A link to a reply whose topic fails to load at first: once it recovers it opens at
+    /// that reply, not at the top.
+    func testRecoveredTopicStillOpensAtTheLinkedReply() {
+        let app = launch("thread-load-error", screen: "anchored-navigation")   // topic 100, reply 12
+        XCTAssertTrue(app.staticTexts["Couldn’t load this thread"].waitForExistence(timeout: 10))
+        let reply = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Reply 12:")).firstMatch
+        let atReply = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            reply.exists && reply.isHittable && app.staticTexts["thread-subject"].exists && !app.staticTexts["thread-subject"].isHittable
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [atReply], timeout: 15), .completed,
+                       "scrolled down to reply 12 (the topic's title is off screen)")
     }
 
     func testFailedLoadAllKeepsTheTopicAndSaysSo() {

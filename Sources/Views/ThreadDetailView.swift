@@ -240,6 +240,15 @@ struct ThreadDetailView: View {
         .task(id: currentID) {
             entryPosition = nil
             await load()
+            // A failed first load is retried quietly on the poll's pace (its error stays on
+            // screen) until it, or Try again, works; only then is there a place to open at.
+            var ticks = 0   // quarter seconds: a Try again that works is noticed quickly
+            while message == nil, loadError != nil, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                ticks += 1
+                if ticks % 12 == 0, message == nil, !loading, !Task.isCancelled { await load() }
+            }
+            guard !Task.isCancelled else { return }
             entryPosition = initialReadingPosition
             // Deep links take priority, then unread replies. Already-read topics
             // open at the end, where the caught-up message makes their state clear.
@@ -734,7 +743,7 @@ struct ThreadDetailView: View {
         if ThreadReadingFixture.mode != nil { return }
         #endif
         // The first load failed: retry it quietly on the poll's pace (its error stays on screen).
-        if message == nil { if loadError != nil { await load() }; return }
+        if message == nil { return }   // the opening task retries a failed first load
         let revision = bookmarks.revision, requestedID = currentID
         guard let resp: MessageResponse = try? await api.call("message", messageParams),
               currentID == requestedID else { return }   // polls stay quiet; ignore a reply for another topic
