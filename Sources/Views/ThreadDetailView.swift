@@ -48,6 +48,7 @@ struct ThreadDetailView: View {
     @State private var following: Bool?          // nil = not offered (signed out / older server)
     @State private var followBusy = false
     @State private var muted: Bool?             // nil = server doesn't report it (older server): no Mute item
+    @State private var muteBusy = false
     @State private var statusBusy = false
     @State private var actionError: String?
     @State private var actionErrorTitle = ""
@@ -357,6 +358,7 @@ struct ThreadDetailView: View {
                     Label(isMuted ? T("Unmute thread") : T("Mute thread"),
                           systemImage: isMuted ? "speaker.wave.2" : "speaker.slash")
                 }
+                .disabled(muteBusy)
             }
             if session.canPost {
                 Button { quote(m.html, aid: m.author?.id, aname: m.author?.name, src: "#/message/\(currentID)") } label: { Label(T("Quote & reply"), systemImage: "quote.opening") }
@@ -417,17 +419,19 @@ struct ThreadDetailView: View {
     }
 
     private func toggleMute(_ isMuted: Bool) {
+        guard !muteBusy else { return }
+        muteBusy = true
         let id = currentID
         Task {
-            if let r = await api.threadMute(messageID: id, mute: !isMuted) {
-                guard currentID == id else { return }
+            defer { muteBusy = false }
+            do {
+                let r = try await api.threadMute(messageID: id, mute: !isMuted)
+                guard currentID == id else { return }   // moved on to another topic meanwhile
                 muted = r.muted
-                if following != nil { following = r.following }   // the Follow toggle shows it at once
-                let now = r.muted
-                bookmarkNotice = now ? T("Muted: no notifications, and this thread is left out of your summaries.") : T("Unmuted.")
-            } else {
-                bookmarkNotice = T("Couldn’t change mute. Please try again.")
-            }
+                // the Follow toggle shows it at once (muting unfollows)
+                if following != nil, let f = r.following { following = f }
+                bookmarkNotice = r.muted ? T("Muted: no notifications, and this thread is left out of your summaries.") : T("Unmuted.")
+            } catch { fail(isMuted ? T("Couldn’t unmute thread") : T("Couldn’t mute thread"), error) }
         }
     }
 
@@ -651,7 +655,7 @@ struct ThreadDetailView: View {
             message = resp.message
             comments = resp.comments ?? []
             following = session.me == nil ? nil : resp.following?.on
-            muted = resp.muted.map { $0 == 1 }
+            muted = session.me == nil ? nil : resp.muted?.on
             if lastVisitFor != requestedID { lastVisit = resp.lastVisit; lastVisitFor = requestedID }
             applyCollapse(resp)
         }

@@ -217,7 +217,10 @@ struct MessageResponse: Codable {
     var projectName: String?
     var lastVisit: Int?          // epoch of the viewer's previous visit → since-last-visit marker
     var bookmarks: ThreadBookmarks?
-    var muted: Int?              // 1 = viewer muted this thread (no notifications, left out of summaries); nil on older servers
+    /// Whether the viewer muted this thread (no notifications, left out of summaries). Absent on older
+    /// servers and when signed out; the ⋯ menu then has no Mute item. Read leniently (0/1, bool or
+    /// string): a strict Int would fail the whole thread's decode if the server sent `true`.
+    var muted: FlexFlag?
     var message: MessageDetail
     var comments: [Comment]?
     // Long threads (>20 comments) come back COLLAPSED: only the first `head` + last
