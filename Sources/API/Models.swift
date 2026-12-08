@@ -689,23 +689,121 @@ struct SearchResponse: Codable {
 
 // MARK: - Person profile
 
+/// One of a person's topics, comments or chat lines (`person_card`, `person_activity`).
+/// `*_tr` is the server's cached translation into the viewer's language ("" when none).
 struct CardMessage: Codable, Identifiable {
     let id: Int
     var subject: String?
+    var subjectTr: String?
     var messageSubject: String?
+    var messageSubjectTr: String?
     var messageId: Int?
     var body: String?
+    var bodyTr: String?
     var createdAt: Int?
 }
 
-struct PersonCard: Codable {
-    var ok: Bool?
+/// A person's card (dcamp.js showPersonCard). Everything but `person` is optional
+/// and read leniently: the admin-only fields and flags must never lose the card.
+struct PersonCard: Decodable {
     var person: Person
     var city: String?
     var countryCode: String?
-    var muted: Int?
-    var moderated: Int?
+    var muted = false
+    var moderated = false          // admins only
+    var adminEmail: String?        // admins only
+    var decentId: String?          // admins only: their decentespresso.com member id
     var messages: [CardMessage] = []
     var comments: [CardMessage] = []
     var chat: [CardMessage] = []
+
+    private enum CodingKeys: String, CodingKey {
+        case person, city, countryCode, muted, moderated, adminEmail, decentId, messages, comments, chat
+    }
+    init(person: Person) { self.person = person }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        person = try c.decode(Person.self, forKey: .person)
+        city = try? c.decodeIfPresent(String.self, forKey: .city)
+        countryCode = try? c.decodeIfPresent(String.self, forKey: .countryCode)
+        muted = (try? c.decodeIfPresent(FlexFlag.self, forKey: .muted))??.on ?? false
+        moderated = (try? c.decodeIfPresent(FlexFlag.self, forKey: .moderated))??.on ?? false
+        adminEmail = try? c.decodeIfPresent(String.self, forKey: .adminEmail)
+        decentId = FlexText.read(c, .decentId)
+        messages = (try? c.decodeIfPresent([CardMessage].self, forKey: .messages)) ?? []
+        comments = (try? c.decodeIfPresent([CardMessage].self, forKey: .comments)) ?? []
+        chat = (try? c.decodeIfPresent([CardMessage].self, forKey: .chat)) ?? []
+    }
+}
+
+/// `person_activity`: the same three lists, longer (the card's "See all activity").
+struct PersonActivity: Decodable {
+    var messages: [CardMessage] = []
+    var comments: [CardMessage] = []
+    var chat: [CardMessage] = []
+    private enum CodingKeys: String, CodingKey { case messages, comments, chat }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        messages = (try? c.decodeIfPresent([CardMessage].self, forKey: .messages)) ?? []
+        comments = (try? c.decodeIfPresent([CardMessage].self, forKey: .comments)) ?? []
+        chat = (try? c.decodeIfPresent([CardMessage].self, forKey: .chat)) ?? []
+    }
+}
+
+/// A value the server may send as a string or a number, read as text.
+enum FlexText {
+    static func read<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) -> String? {
+        if let s = try? c.decodeIfPresent(String.self, forKey: key) { return s.isEmpty ? nil : s }
+        if let n = try? c.decodeIfPresent(Int.self, forKey: key) { return n == 0 ? nil : String(n) }
+        return nil
+    }
+}
+
+/// `member_shots`: their most recent publicly shared espressos (dcamp.js fillMemberShots).
+struct MemberShots: Decodable {
+    var shots: [MemberShot] = []
+    private enum CodingKeys: String, CodingKey { case shots }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        shots = ((try? c.decodeIfPresent([Lenient<MemberShot>].self, forKey: .shots)) ?? []).compactMap(\.value)
+    }
+}
+struct MemberShot: Decodable, Identifiable {
+    var url: String?
+    var profile: String?
+    var roaster: String?
+    var bean: String?
+    var ts: Int?
+    var preview: String?            // base64: 40 points × 4 channels of little-endian int16
+    var id: String { (url ?? "") + "|\(ts ?? 0)" }
+    /// "Roaster · Bean", or one name when they're the same (like the web).
+    var beanText: String {
+        let parts = [roaster, bean].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.count == 2 && parts[0] == parts[1] ? parts[0] : parts.joined(separator: " · ")
+    }
+}
+
+/// `member_cocktails`: their most recently made cocktails on Decent Cocktails.
+struct MemberCocktails: Decodable {
+    var cocktails: [MemberCocktail] = []
+    var moreUrl: String?
+    private enum CodingKeys: String, CodingKey { case cocktails, moreUrl }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cocktails = ((try? c.decodeIfPresent([Lenient<MemberCocktail>].self, forKey: .cocktails)) ?? []).compactMap(\.value)
+        moreUrl = try? c.decodeIfPresent(String.self, forKey: .moreUrl)
+    }
+}
+struct MemberCocktail: Decodable, Identifiable {
+    var url: String?
+    var img: String?
+    var name: String?
+    var ts: Int?
+    var id: String { (url ?? "") + "|\(ts ?? 0)" }
+}
+
+/// One list element that may not decode: it becomes nil instead of failing the list.
+struct Lenient<T: Decodable>: Decodable {
+    var value: T?
+    init(from decoder: Decoder) throws { value = try? T(from: decoder) }
 }

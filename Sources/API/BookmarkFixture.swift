@@ -7,6 +7,17 @@ enum BookmarkFixture {
     static var enabled: Bool { ProcessInfo.processInfo.environment["DCAMP_BOOKMARKS_TEST"] != nil }
     static var mode: String { ProcessInfo.processInfo.environment["DCAMP_BOOKMARKS_TEST"] ?? "" }
     static let author = Person(id: -5, name: "Test member", initials: "TM")
+    /// A shot preview blob: pressure rising to 9 bar, flow to 2 ml/s, weight to 36 g.
+    static var shotPreview: String {
+        var d = Data()
+        for (ch, top) in [(100.0, 9.0), (100.0, 2.0), (10.0, 36.0), (10.0, 93.0)] {
+            for i in 0..<40 {
+                let v = Int16(ch * top * Double(i) / 39)
+                withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) }
+            }
+        }
+        return d.base64EncodedString()
+    }
 
     static func item(messageID: Int = 100, commentID: Int = 0) -> BookmarkItem {
         BookmarkItem(messageId: messageID, commentId: commentID, createdAt: 1_793_563_200,
@@ -67,6 +78,17 @@ actor BookmarkFixtureServer {
                                        commentCount: count, body: "<p>A post for testing the bookmark menu.</p>", author: BookmarkFixture.author),
                 comments: collapsed ? Array(comments.prefix(5)) + Array(comments.suffix(5)) : comments,
                 collapsed: collapsed ? 1 : 0, total: count, head: 5, tail: 5))
+        case "person_card":
+            // Another member with posts, comments and chat (7 in all: "See all" shows).
+            let now = Int(Date().timeIntervalSince1970)
+            return Data(##"{"ok":true,"person":{"id":-6,"name":"Other member","is_member":1,"machine":"DE1XL","is_decent":1,"about":"Espresso tinkerer."},"city":"Portland","country_code":"US","muted":0,"messages":[{"id":100,"subject":"Bookmark test thread","created_at":\##(now - 600)},{"id":101,"subject":"Older topic","created_at":\##(now - 90000)}],"comments":[{"id":12,"message_id":100,"message_subject":"Bookmark test thread","body":"<p>Try a coarser grind.</p>","created_at":\##(now - 1200)},{"id":13,"message_id":101,"message_subject":"Older topic","body":"<p>Agreed.</p>","created_at":\##(now - 95000)},{"id":14,"message_id":101,"message_subject":"Older topic","body":"<p>One more.</p>","created_at":\##(now - 96000)}],"chat":[{"id":55,"body":"<p>Morning all</p>","created_at":\##(now - 300)},{"id":56,"body":"<p>Coffee time</p>","created_at":\##(now - 200000)}]}"##.utf8)
+        case "person_activity":
+            let now = Int(Date().timeIntervalSince1970)
+            return Data(##"{"ok":true,"messages":[{"id":100,"subject":"Bookmark test thread","created_at":\##(now - 600)}],"comments":[],"chat":[{"id":57,"body":"<p>Only on See all</p>","created_at":\##(now - 400000)}]}"##.utf8)
+        case "member_shots":
+            return Data(##"{"ok":true,"shots":[{"url":"https://example.com/shot/1","profile":"Blooming espresso","roaster":"Prodigal","bean":"Gesha","ts":\##(Int(Date().timeIntervalSince1970) - 7200),"preview":"\##(BookmarkFixture.shotPreview)"}]}"##.utf8)
+        case "member_cocktails":
+            return Data(##"{"ok":true,"cocktails":[{"url":"https://example.com/c/1","name":"Espresso martini","ts":\##(Int(Date().timeIntervalSince1970) - 86400)}],"more_url":"https://example.com/made"}"##.utf8)
         default:
             throw failure()
         }

@@ -29,12 +29,20 @@ final class Router {
     /// Set to open the Chat Room: the chat line to show, or 0 for the latest lines.
     var chatLine: Int?
 
+    /// Set to open a topic at one of its comments.
+    var commentTarget: CommentRef?
+
     func open(route token: String?) {
         if let pid = DcampRoute.personID(from: token) { personID = pid }
-        else if let mid = DcampRoute.messageID(from: token) { threadID = mid }
+        else if let mid = DcampRoute.messageID(from: token) {
+            if let cid = DcampRoute.commentID(from: token), cid > 0 { commentTarget = CommentRef(messageID: mid, commentID: cid) }
+            else { threadID = mid }
+        }
         else if DcampRoute.isChat(token) { chatLine = DcampRoute.chatLineID(from: token) ?? 0 }
     }
 }
+
+struct CommentRef: Equatable { var messageID: Int; var commentID: Int }
 
 struct SharedLink: Identifiable, Equatable {
     let id = UUID()

@@ -22,6 +22,7 @@ final class SessionStore {
     var bcLinkNoAccess = false           // bc_link_error "no_access": that Basecamp can't open Decent's
     var bcBannerDismissed = false        // "Not now", for this launch (the web: per browser session)
     var reopened = false
+    var myUserID: String?                // your decentespresso.com user id (bootstrap my_userid)
     var showRegions = false
     var showRoasters = false
     var pingUnread = 0
@@ -203,6 +204,7 @@ final class SessionStore {
             bcLinkExpired = b.bcLinkExpired?.on ?? false
             bcLinkNoAccess = b.bcLinkError == "no_access"
             if b.reopened?.on == true { reopened = true }
+            myUserID = (b.myUserid?.isEmpty == false) ? b.myUserid : nil
             showRegions = (b.showRegions ?? 0) != 0
             showRoasters = (b.showRoasters ?? 0) != 0
             pingUnread = b.pingUnread ?? 0
