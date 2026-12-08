@@ -173,6 +173,11 @@ are in Claude's private memory / ask John — deliberately not in this repo.
     above a linked reply from loading. Work per row must be O(1): compute anything derived from
     the whole list (first unread, filters) once per render, and post HTML is parsed through
     `TrixParser.cachedParse`. Check long topics with `DCAMP_BOOKMARKS_SCREEN=big` (400 replies).
+20. **The topic's 3-second refresh never sends `all=1` or `c=`** (`ThreadPoll`). For a long topic the
+    server answers those with every reply (one live topic: 923 KB, 3–7 s), and resending them every
+    refresh kept a topic opened at a reply (bell, bookmark, link) or after Load all downloading
+    for as long as it stayed open. The refresh asks for the plain topic (first and last few
+    replies) and `ThreadPoll.merge` folds that in without dropping the replies already shown.
 
 ---
 

@@ -665,7 +665,8 @@ struct ThreadDetailView: View {
     }
 
     /// `message` params: all=1 once "Load all messages" was pressed; c=<cid> for a deep
-    /// link into the opening thread, so the server never collapses away the anchor.
+    /// link into the opening thread, so the server never collapses away the anchor. Opening
+    /// and Load all only: the 3-second refresh uses `ThreadPoll.params`.
     private var messageParams: [String: String] {
         var p = ["id": String(currentID)]
         if showAll { p["all"] = "1" }
@@ -740,26 +741,54 @@ struct ThreadDetailView: View {
         if ThreadReadingFixture.mode != nil { return }
         #endif
         let revision = bookmarks.revision, requestedID = currentID
-        guard let resp: MessageResponse = try? await api.call("message", messageParams) else { return }
+        guard let resp: MessageResponse = try? await api.call("message", ThreadPoll.params(requestedID)) else { return }
+        guard requestedID == currentID else { return }
         bookmarks.applyThread(resp.bookmarks, messageID: requestedID, at: revision)
-        let fresh = resp.comments ?? []
-        if resp.isCollapsed || collapsedTotal != nil {
-            var merged = comments
-            var changed = false
-            let index = Dictionary(uniqueKeysWithValues: merged.enumerated().map { ($1.id, $0) })
-            for c in fresh {
-                if let i = index[c.id] {
-                    if merged[i].body != c.body || merged[i].streaming != c.streaming { merged[i] = c; changed = true }
-                } else { merged.append(c); changed = true }
-            }
-            if changed { comments = merged }
-            if resp.isCollapsed { collapsedTotal = max(resp.total ?? 0, comments.count) } else { collapsedTotal = nil; comments = fresh }
-        } else {
-            let changed = fresh.count != comments.count ||
-                zip(fresh, comments).contains { $0.body != $1.body || $0.streaming != $1.streaming }
-            if changed { comments = fresh }
-        }
+        let u = ThreadPoll.merge(shown: comments, collapsedTotal: collapsedTotal, response: resp)
+        if let c = u.comments { comments = c }
+        if collapsedTotal != u.collapsedTotal { collapsedTotal = u.collapsedTotal }
         if resp.message.boosts?.list.count != message?.boosts?.list.count { message = resp.message }
+    }
+}
+
+/// The topic's 3-second refresh.
+enum ThreadPoll {
+    /// Always the plain topic, never `all=1` or `c=`, whatever opened it. For a long topic
+    /// the server answers those with every reply: one live topic's was 923 KB
+    /// and took 3–7 s, and resending it every 3 s kept the topic downloading for as long
+    /// as it was open. The plain answer is the first and last few replies, ~40 KB, which
+    /// is where a new or still-streaming reply shows up.
+    static func params(_ id: Int) -> [String: String] { ["id": String(id)] }
+
+    struct Update {
+        /// The replies to show, or nil when nothing changed.
+        var comments: [Comment]?
+        /// Replies in the topic while only some are shown; nil when all of them are.
+        var collapsedTotal: Int?
+    }
+
+    /// Fold a poll's answer into what's on screen. When every reply is shown (Load all, or
+    /// opened at a reply) and the answer is only the first and last few, the replies are
+    /// kept, changed ones updated and new ones added at the end; a reply deleted from the
+    /// middle stays until the topic is opened again.
+    static func merge(shown: [Comment], collapsedTotal: Int?, response resp: MessageResponse) -> Update {
+        let fresh = resp.comments ?? []
+        guard resp.isCollapsed || collapsedTotal != nil else {
+            let changed = fresh.count != shown.count ||
+                zip(fresh, shown).contains { $0.body != $1.body || $0.streaming != $1.streaming }
+            return Update(comments: changed ? fresh : nil, collapsedTotal: nil)
+        }
+        var merged = shown
+        var changed = false
+        let index = Dictionary(shown.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for c in fresh {
+            if let i = index[c.id] {
+                if merged[i].body != c.body || merged[i].streaming != c.streaming { merged[i] = c; changed = true }
+            } else { merged.append(c); changed = true }
+        }
+        guard collapsedTotal != nil else { return Update(comments: changed ? merged : nil, collapsedTotal: nil) }
+        if resp.isCollapsed { return Update(comments: changed ? merged : nil, collapsedTotal: max(resp.total ?? 0, merged.count)) }
+        return Update(comments: fresh, collapsedTotal: nil)    // the topic got short enough to show whole
     }
 }
 

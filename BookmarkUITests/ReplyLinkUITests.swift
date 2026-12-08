@@ -63,3 +63,22 @@ extension ReplyLinkUITests {
         XCTAssertTrue(far.waitForExistence(timeout: 5), "scrolling up builds it")
     }
 }
+
+extension ReplyLinkUITests {
+    /// Opened at a reply, every reply is shown. The 3-second refresh asks only for the
+    /// plain topic (its first and last few replies) and must not drop the rest.
+    func testRefreshKeepsEveryReplyOfATopicOpenedAtAReply() {
+        let app = XCUIApplication()
+        app.launchEnvironment["DCAMP_BOOKMARKS_TEST"] = "populated"
+        app.launchEnvironment["DCAMP_BOOKMARKS_SCREEN"] = "anchored-navigation"   // topic 100 at reply 12
+        app.launch()
+        let reply = { (n: Int) in app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Reply \(n):")).firstMatch }
+        XCTAssertTrue(reply(12).waitForExistence(timeout: 10))
+        XCTAssertTrue(reply(13).exists)
+        sleep(7)                                   // two refreshes
+        XCTAssertTrue(reply(12).exists, "the linked reply is still there")
+        XCTAssertTrue(reply(13).exists, "and the ones around it")
+        let loadAll = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "Load all messages")).firstMatch
+        XCTAssertFalse(loadAll.exists, "still the whole topic")
+    }
+}
