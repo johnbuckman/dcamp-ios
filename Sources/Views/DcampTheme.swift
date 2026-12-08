@@ -124,9 +124,9 @@ extension View {
 
     /// Preserve the web-inspired point sizes at the default setting while following
     /// Dynamic Type, including app-specific changes from Control Center's Text Size.
-    /// A custom size that follows Dynamic Type. Heading sizes scale on Apple's heading
-    /// curves, which grow far less at the accessibility sizes than body text (Title ~2x,
-    /// body ~3x): scaled like body text a 22pt heading broke mid-word ("Reaction/s").
+    /// Heading sizes scale on Apple's heading curves, which grow far less at the
+    /// accessibility sizes than body text (Title ~2x, body ~3x): scaled like body text,
+    /// a 22pt heading broke mid-word ("Reaction/s").
     func dcFont(size: CGFloat, weight: Font.Weight = .regular,
                 relativeTo textStyle: Font.TextStyle? = nil) -> some View {
         modifier(DCScaledFont(size: size, weight: weight, relativeTo: textStyle ?? dcTextStyle(forSize: size)))

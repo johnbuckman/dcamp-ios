@@ -217,8 +217,11 @@ struct InlineComposer: View {
     /// Auto-grow: the WebView reports its content height; the composer grows from a
     /// compact single-line size up to a cap, then scrolls internally (#9). The toolbar's
     /// height is reported too: at a large text size it is far taller than 44pt, and a
-    /// fixed allowance left it covering the text area.
-    private var composerHeight: CGFloat { model.toolbarHeight + min(max(model.contentHeight, 76), 236) }
+    /// fixed allowance left it covering the text area. At the default size the result
+    /// stays within a few points of the old 120pt minimum.
+    private var composerHeight: CGFloat {
+        min(max(model.contentHeight + model.toolbarHeight, 120), model.toolbarHeight + 236)
+    }
 
     var body: some View {
         VStack(spacing: 8) {
