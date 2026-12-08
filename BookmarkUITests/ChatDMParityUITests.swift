@@ -34,9 +34,14 @@ final class ChatDMParityUITests: XCTestCase {
         XCTAssertTrue(quote.waitForExistence(timeout: 5))
         // A tap while the context menu is still animating open is dropped by UIKit:
         // let it settle, then make sure the menu closed.
-        Thread.sleep(forTimeInterval: 0.8)
-        quote.tap()
-        XCTAssertTrue(quote.waitForNonExistence(timeout: 5))
+        // On iPad the first tap after it settles can still be swallowed: try again
+        // while the menu is up.
+        for _ in 0..<3 where quote.exists {
+            Thread.sleep(forTimeInterval: 0.8)
+            if quote.exists { quote.tap() }
+            _ = quote.waitForNonExistence(timeout: 2)
+        }
+        XCTAssertFalse(quote.exists)
         let quoted = app.webViews.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Other member")).firstMatch
         XCTAssertTrue(quoted.waitForExistence(timeout: 5))
     }

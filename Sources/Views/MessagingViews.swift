@@ -679,7 +679,7 @@ struct DMThreadView: View {
     // Owned as @State so it survives the 6s poll re-renders (see ChatView) — else a
     // fresh ComposerModel per render has a nil webView and Send reads empty → no-op.
     @State private var composerModel = ComposerModel()
-    @Environment(SessionStore.self) private var session
+    @Environment(SessionStore.self) private var sessionStore
     private let api = DcampAPI.shared
 
     /// Quote a whole message into the composer, as shown (translated when it is).
@@ -712,7 +712,7 @@ struct DMThreadView: View {
                         ForEach(store.thread.messages) { m in
                             DMBubble(message: m, showSender: store.thread.members.count > 2)
                                 .contextMenu {
-                                    if session.canPost {
+                                    if sessionStore.canPost {
                                         Button { quote(m) } label: { Label(T("Quote & reply"), systemImage: "quote.opening") }
                                     }
                                 }
@@ -799,7 +799,7 @@ struct DMThreadView: View {
                 await store.send(html: html)
             }
             // Only a Basecamp-backed conversation, and only when you're linked (dcamp.js).
-            if session.bcLinked, store.thread.bcSynced?.on == true {
+            if sessionStore.bcLinked, store.thread.bcSynced?.on == true {
                 Text(T("What you write will be cross-posted to Basecamp."))
                     .font(.caption).foregroundStyle(Color.dcMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
