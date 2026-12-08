@@ -318,7 +318,11 @@ private struct DcampChrome: ViewModifier {
         HStack(spacing: 10) {
             HStack(spacing: 7) {
                 Image("DcampMark").resizable().aspectRatio(contentMode: .fit).frame(height: 22)
+                // The wordmark is a logo: it stops growing at XXXL and never wraps (at the
+                // accessibility sizes it broke into one letter per line beside the buttons).
                 Text("dcamp").dcFont(size: 18, weight: .heavy).foregroundStyle(Color.dcInk)
+                    .lineLimit(1).fixedSize()
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             }
             Spacer()
             Button(action: openSearch) {

@@ -72,8 +72,14 @@
     // trix-editor's own scrollHeight = the rendered text height (excludes the toolbar).
     return Math.ceil(editorEl.scrollHeight || 0);
   }
+  // The toolbar's real height: its buttons grow with the text size, so Swift sizes the
+  // composer as toolbar + text instead of assuming 44pt (a large size hid the text area).
+  function toolbarHeight() {
+    var tb = editorEl.toolbarElement;
+    return tb ? Math.ceil(tb.getBoundingClientRect().height) : 0;
+  }
   editorEl.addEventListener("trix-change", function () {
-    post({ type: "change", html: input.value, length: editorEl.editor.getDocument().toString().trim().length, height: contentHeight() });
+    post({ type: "change", html: input.value, length: editorEl.editor.getDocument().toString().trim().length, height: contentHeight(), toolbar: toolbarHeight() });
   });
   // In a TALL host (full-screen ComposeView) let the editor fill the space so the
   // whole area is tappable; in a SHORT host (inline chat/DM composer) keep it compact
@@ -91,10 +97,14 @@
     editorEl.style.fontSize = "inherit";
     fitEditor();
     post({ type: "change", html: input.value,
-      length: editorEl.editor.getDocument().toString().trim().length, height: contentHeight() });
+      length: editorEl.editor.getDocument().toString().trim().length, height: contentHeight(), toolbar: toolbarHeight() });
   };
-  window.addEventListener("resize", fitEditor);
-  editorEl.addEventListener("trix-initialize", function () { post({ type: "ready" }); buildToolbar(); fitEditor(); post({ type: "change", html: input.value, length: 0, height: contentHeight() }); });
+  window.addEventListener("resize", function () {
+    fitEditor();
+    post({ type: "change", html: input.value,
+      length: editorEl.editor.getDocument().toString().trim().length, height: contentHeight(), toolbar: toolbarHeight() });
+  });
+  editorEl.addEventListener("trix-initialize", function () { post({ type: "ready" }); buildToolbar(); fitEditor(); post({ type: "change", html: input.value, length: 0, height: contentHeight(), toolbar: toolbarHeight() }); });
   // Report focus/blur to Swift: the Catalyst key monitor intercepts delete-word/line
   // keys only while focused, and the thread scrolls the focused composer above the keyboard.
   editorEl.addEventListener("focus", function () { post({ type: "focus", on: true }); });

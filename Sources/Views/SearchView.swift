@@ -69,6 +69,9 @@ struct SearchView: View {
                 Section { askDerekPanel }
             }
             Section { filterBar }
+            // In the list, under the filters: as an overlay it was drawn over them at large sizes.
+            Section { emptyState.frame(maxWidth: .infinity) }
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
             if !visiblePeople.isEmpty {
                 Section(T("People") + " (\(visiblePeople.count))") {
                     ForEach(showAllPeople ? visiblePeople : Array(visiblePeople.prefix(peopleCap))) { person in
@@ -104,7 +107,6 @@ struct SearchView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Color.dcBg)
-        .overlay { emptyState }
         .searchable(text: $query, isPresented: $searchActive, prompt: Text(T("Search dcamp")))
         .task {
             // Opened from the search button: put the cursor in the field, like the web.

@@ -124,9 +124,12 @@ extension View {
 
     /// Preserve the web-inspired point sizes at the default setting while following
     /// Dynamic Type, including app-specific changes from Control Center's Text Size.
+    /// A custom size that follows Dynamic Type. Heading sizes scale on Apple's heading
+    /// curves, which grow far less at the accessibility sizes than body text (Title ~2x,
+    /// body ~3x): scaled like body text a 22pt heading broke mid-word ("Reaction/s").
     func dcFont(size: CGFloat, weight: Font.Weight = .regular,
-                relativeTo textStyle: Font.TextStyle = .body) -> some View {
-        modifier(DCScaledFont(size: size, weight: weight, relativeTo: textStyle))
+                relativeTo textStyle: Font.TextStyle? = nil) -> some View {
+        modifier(DCScaledFont(size: size, weight: weight, relativeTo: textStyle ?? dcTextStyle(forSize: size)))
     }
 
     /// White rounded panel with dcamp's warm border + soft shadow.
@@ -142,6 +145,16 @@ extension View {
     /// Constrain to the centered content column used across the app.
     func dcColumn() -> some View {
         frame(maxWidth: DC.maxContentWidth).frame(maxWidth: .infinity)
+    }
+}
+
+/// The Dynamic Type curve a custom size scales on (see `dcFont`).
+func dcTextStyle(forSize size: CGFloat) -> Font.TextStyle {
+    switch size {
+    case 28...: return .largeTitle
+    case 21..<28: return .title
+    case 19..<21: return .title3
+    default: return .body
     }
 }
 
