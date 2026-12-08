@@ -29,36 +29,69 @@ enum SummaryLoader {
         }
     }
 
-    /// Day windows offered in the picker (the web allows 1–30; these presets span it).
-    static let windows = [1, 2, 3, 5, 7, 10, 14, 21, 30]
+    /// The cached summary for a window, if one exists: a peek costs no AI call.
+    static func peek(_ kind: SummaryKind, days: Int) async -> SummaryResult? {
+        guard let r = try? await fetch(kind, days: days, peek: true), r.summary?.isEmpty == false else { return nil }
+        return r
+    }
+
+    /// Whole days since a visit, 1…30 (dcamp.js defaultSummaryDays).
+    static func daysSince(_ epoch: Int, now: Date = Date()) -> Int {
+        let d = Int((now.timeIntervalSince1970 - Double(epoch)) / 86400 + 0.999_999)
+        return max(1, min(30, d))
+    }
 }
 
-/// The ✨ Summarize bar. Works like the web: pick a window, hit Summarize, and the
-/// summary expands inline below the bar (Show/Hide). On iPad, "Show in sidebar"
-/// pins it to a persistent side panel.
-struct SummarizeBar: View {
+/// The ✨ summary bar, like the web's summarizeBar:
+/// - the window starts at "since your last visit (N days)" when the visit is known,
+///   else the past 7 days, and can be any of 1–30 days;
+/// - each window is peeked first (no AI): an existing summary reads "Show summary"
+///   and appears as soon as that window is picked; otherwise "Summarize" makes one;
+/// - the summary says which window it covers and when it was made ("as of …").
+/// On iPad, "Show in sidebar" pins it to a persistent side panel.
+struct SummarizeBar<Extra: View>: View {
     let kind: SummaryKind
+    /// The viewer's previous visit (epoch), for "since your last visit". The home
+    /// bar asks the server instead (home_summary_info).
+    var lastVisit: Int? = nil
+    /// Shown after the buttons (the home page's Recent activity, Email summaries).
+    @ViewBuilder var extra: () -> Extra
 
     @Environment(SummaryPin.self) private var pin
     @Environment(\.horizontalSizeClass) private var hSize
 
-    @State private var days = 7
+    enum Window: Hashable { case visit, days(Int) }
+
+    @State private var window: Window = .days(7)
+    @State private var daysSinceVisit: Int?
+    @State private var userPicked = false
     @State private var expanded = false
     @State private var html: String?
     @State private var mine: String?
+    @State private var asOf: Int?
+    @State private var shownWindow: Window?     // the window `html` belongs to
     @State private var loading = false
+    @State private var probe: Task<Void, Never>?
+
+    private var windowDays: Int {
+        switch window { case .visit: daysSinceVisit ?? 7; case .days(let d): d }
+    }
+    private var haveSummary: Bool { html != nil && shownWindow == window }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
+            FlowLayout(hSpacing: 10, vSpacing: 8) {
                 Image(systemName: "sparkles").foregroundStyle(.yellow)
                 Menu {
-                    ForEach(SummaryLoader.windows, id: \.self) { d in
-                        Button(Self.daysLabel(d)) { days = d; if expanded { Task { await reload() } } }
+                    if let n = daysSinceVisit {
+                        Button(Self.visitLabel(n)) { pick(.visit) }
+                    }
+                    ForEach(1...30, id: \.self) { d in
+                        Button(Self.daysLabel(d)) { pick(.days(d)) }
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text(Self.daysLabel(days)).dcFont(size: 14, weight: .medium)
+                        Text(label(window)).dcFont(size: 14, weight: .medium)
                         Image(systemName: "chevron.down").dcFont(size: 10)
                     }
                     .foregroundStyle(Color.dcInkSoft)
@@ -66,16 +99,20 @@ struct SummarizeBar: View {
                     .background(Color.dcPanel, in: Capsule())
                     .overlay(Capsule().stroke(Color.dcLineStrong, lineWidth: 1))
                 }
-                Button(expanded ? T("Hide") : T("Summarize")) { toggle() }.buttonStyle(DCPrimaryButtonStyle())
+                .accessibilityIdentifier("summary-window")
+                Button(expanded ? T("Hide summary") : haveSummary ? T("Show summary") : T("Summarize")) { toggle() }
+                    .buttonStyle(DCPrimaryButtonStyle())
+                    .accessibilityIdentifier("summary-go")
                 if expanded && hSize == .regular {
                     Button { pinToSidebar() } label: { Label(T("Show in sidebar"), systemImage: "sidebar.left") }
                         .dcFont(size: 13)
                 }
-                Spacer()
+                extra()
             }
 
             if expanded {
                 VStack(alignment: .leading, spacing: 10) {
+                    Text(header).dcFont(size: 13, weight: .semibold).foregroundStyle(Color.dcMuted)
                     if let mine { MentionedCallout(html: mine) }   // home summary
                     Group {
                         if loading {
@@ -92,6 +129,32 @@ struct SummarizeBar: View {
                 .overlay(RoundedRectangle(cornerRadius: DC.radius).stroke(Color.dcLine, lineWidth: 1))
             }
         }
+        // Work out "since your last visit", then peek the starting window (no auto-show:
+        // the button just says "Show summary" when one exists, like the web).
+        .task(id: lastVisit) {
+            if case .home = kind {
+                let info = await DcampAPI.shared.homeSummaryInfo()
+                if info.first != true, let h = info.hours, h > 0 {
+                    daysSinceVisit = max(1, min(30, (h + 23) / 24))
+                }
+            } else if let lastVisit, lastVisit > 0 {
+                daysSinceVisit = SummaryLoader.daysSince(lastVisit)
+            }
+            if !userPicked, daysSinceVisit != nil { window = .visit }
+            await peek(show: false)
+        }
+    }
+
+    /// "Summary · since your last visit · as of 3h ago" / "Summary · past 7 days".
+    private var header: String {
+        var h = shownWindow == .visit ? T("Summary · since your last visit")
+                                      : T("Summary") + " · " + Self.daysLabel(windowDays)
+        if let asOf { h += " · " + T("as of") + " " + RelativeTime.string(asOf) }
+        return h
+    }
+
+    private func label(_ w: Window) -> String {
+        switch w { case .visit: Self.visitLabel(daysSinceVisit ?? 1); case .days(let d): Self.daysLabel(d) }
     }
 
     /// Localized "past N days" label. Uses a `{n}` template (like the web's `tn`)
@@ -100,18 +163,51 @@ struct SummarizeBar: View {
         let tmpl = d == 1 ? T("past {n} day") : T("past {n} days")
         return tmpl.replacingOccurrences(of: "{n}", with: "\(d)")
     }
+    static func visitLabel(_ d: Int) -> String {
+        let n = (d == 1 ? T("{n} day") : T("{n} days")).replacingOccurrences(of: "{n}", with: "\(d)")
+        return T("since your last visit") + " (" + n + ")"
+    }
+
+    /// A new window: drop the old summary, and show this one at once if it exists.
+    private func pick(_ w: Window) {
+        userPicked = true
+        guard w != window else { return }
+        window = w
+        expanded = false
+        probe?.cancel()
+        probe = Task { await peek(show: true) }
+    }
+
+    private func peek(show: Bool) async {
+        let w = window, d = windowDays
+        guard let r = await SummaryLoader.peek(kind, days: d), !Task.isCancelled, w == window else { return }
+        html = r.summary; mine = (r.mine?.isEmpty == false) ? r.mine : nil; asOf = r.asOf; shownWindow = w
+        if show { expanded = true }
+    }
 
     private func toggle() {
-        if expanded { expanded = false } else { expanded = true; Task { await reload() } }
+        if expanded { expanded = false; return }
+        expanded = true
+        if haveSummary { return }                 // already peeked or made: no API call
+        Task { await reload() }
     }
     private func reload() async {
+        let w = window
         loading = true; defer { loading = false }
-        if let r = try? await SummaryLoader.load(kind, days: days) { html = r.html; mine = r.mine }
+        if let r = try? await SummaryLoader.load(kind, days: windowDays) {
+            html = r.html; mine = r.mine; asOf = nil; shownWindow = w
+        }
     }
     private func pinToSidebar() {
         pin.bookmarks = false
-        pin.kind = kind; pin.days = days; pin.title = kind.label
+        pin.kind = kind; pin.days = windowDays; pin.title = kind.label
         expanded = false
+    }
+}
+
+extension SummarizeBar where Extra == EmptyView {
+    init(kind: SummaryKind, lastVisit: Int? = nil) {
+        self.init(kind: kind, lastVisit: lastVisit, extra: { EmptyView() })
     }
 }
 

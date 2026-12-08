@@ -69,6 +69,11 @@ final class HomeLayoutStore {
 
 struct ForumsHomeView: View {
     @Binding var path: [Dest]
+    /// Unread activity (the bell's count) and how to open the activity feed, for the
+    /// "Recent activity" button beside the summary bar (dcamp.js mountRecentActivity).
+    var activityUnread = 0
+    var openActivity: () -> Void = {}
+    @State private var showEmailSummaries = false
     @Environment(SessionStore.self) private var session
     @Environment(UIStrings.self) private var uiStrings
     @State private var dmUnread = 0
@@ -110,7 +115,27 @@ struct ForumsHomeView: View {
                     }
                 }
 
-                SummarizeBar(kind: .home)
+                SummarizeBar(kind: .home) {
+                    Button(action: openActivity) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "clock.arrow.circlepath")
+                            Text(T("Recent activity"))
+                            if activityUnread > 0 { UnreadPip(count: activityUnread, fontSize: 11) }
+                        }
+                        .dcFont(size: 14, weight: .semibold).foregroundStyle(Color.dcInk)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Color.dcPanel, in: Capsule())
+                        .overlay(Capsule().stroke(Color.dcLineStrong, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("recent-activity")
+                    Button { showEmailSummaries = true } label: {
+                        Text(T("Email summaries") + " →").dcFont(size: 14).foregroundStyle(Color.dcMuted)
+                            .padding(.vertical, 7)   // the row aligns tops: match the pills' height
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("email-summaries")
+                }
 
                 grid(layout.visible(mainKeys), section: mainKeys)
 
@@ -158,6 +183,12 @@ struct ForumsHomeView: View {
             dmUnread = await api.dmUnread(); await loadChatStat()
         }
         .refreshable { dmUnread = await api.dmUnread(); await loadChatStat(); await session.refresh() }
+        .rootSheet(isPresented: $showEmailSummaries) {
+            NavigationStack {
+                EmailSummariesView().environment(session)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button(T("Done")) { showEmailSummaries = false } } }
+            }
+        }
         .onDisappear { editing = false }
     }
 

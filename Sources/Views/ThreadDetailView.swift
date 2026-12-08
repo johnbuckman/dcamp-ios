@@ -106,7 +106,7 @@ struct ThreadDetailView: View {
         ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                SummarizeBar(kind: .thread(currentID))
+                SummarizeBar(kind: .thread(currentID), lastVisit: lastVisit)
                 threadFilterChip
                 if let m = message {
                     messageCard(m)

@@ -103,7 +103,7 @@ struct MainView: View {
 
     private var stack: some View {
         NavigationStack(path: $path) {
-            ForumsHomeView(path: $path)
+            ForumsHomeView(path: $path, activityUnread: notifStore.unread) { showNotifs = true }
                 .navigationDestination(for: Dest.self) { dest in
                     destination(dest).dcWideBack().modifier(DCTextSizePreference())
                         .toolbar {
@@ -112,7 +112,7 @@ struct MainView: View {
                         }
                 }
                 .dcampChrome(notifStore: notifStore, showNotifs: $showNotifs, showAccount: $showAccount,
-                             showBookmarks: $showBookmarks, openSearch: openSearch)
+                             showBookmarks: $showBookmarks, showHelp: $showHelp, openSearch: openSearch)
         }
         .environment(\.dcHome, DCHomeAction(depth: path.count) { path.removeAll() })
         // Only the stack's screens route their sheets to the top level (RootSheet.swift);
@@ -267,6 +267,7 @@ private struct DcampChrome: ViewModifier {
     @Binding var showNotifs: Bool
     @Binding var showAccount: Bool
     @Binding var showBookmarks: Bool
+    @Binding var showHelp: Bool
     let openSearch: () -> Void
     @Environment(SessionStore.self) private var session
 
@@ -295,6 +296,14 @@ private struct DcampChrome: ViewModifier {
             .buttonStyle(.plain)
             .accessibilityLabel(T("Search"))
             .accessibilityIdentifier("open-search")
+            // Help, as in the web's top bar (index.html #help-link); it was only in Settings.
+            Button { showHelp = true } label: {
+                Image(systemName: "questionmark.circle").font(.system(size: 18))
+                    .foregroundStyle(Color.dcInkSoft).frame(width: 36, height: 36).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(T("Help"))
+            .accessibilityIdentifier("open-help")
             NotificationsBell(count: notifStore.unread) { showNotifs = true }
             Button { showBookmarks = true } label: {
                 Image(systemName: "bookmark").font(.system(size: 18))
@@ -316,9 +325,9 @@ private struct DcampChrome: ViewModifier {
 
 private extension View {
     func dcampChrome(notifStore: NotificationsStore, showNotifs: Binding<Bool>, showAccount: Binding<Bool>,
-                     showBookmarks: Binding<Bool>, openSearch: @escaping () -> Void) -> some View {
+                     showBookmarks: Binding<Bool>, showHelp: Binding<Bool>, openSearch: @escaping () -> Void) -> some View {
         modifier(DcampChrome(notifStore: notifStore, showNotifs: showNotifs, showAccount: showAccount,
-                             showBookmarks: showBookmarks, openSearch: openSearch))
+                             showBookmarks: showBookmarks, showHelp: showHelp, openSearch: openSearch))
     }
 }
 
