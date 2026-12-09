@@ -343,14 +343,28 @@ struct NewForYouSidebarView: View {
                 if store.count > 0 { UnreadPip(count: store.count, color: .red, fontSize: 12) }
                 Spacer()
                 if (!rows.isEmpty || store.canLoadMore) && store.snapshot != nil {
-                    Button { Task { await store.markAll() } } label: { Image(systemName: "checkmark.circle") }
-                        .disabled(store.loading)
+                    // "Read" = mark all read, short so it sits beside the X (as on the web)
+                    Button { Task { await store.markAll() } } label: {
+                        Label(T("Read"), systemImage: "checkmark")
+                            .dcFont(size: 13, weight: .semibold).foregroundStyle(Color.dcInk)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .overlay(Capsule().stroke(Color.dcLineStrong, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.loading)
                         .help(T("Mark all read"))
                         .accessibilityLabel(T("Mark all read"))
                         .accessibilityIdentifier("new-sidebar-mark-all")
                 }
-                Button { pin.clear() } label: { Image(systemName: "xmark.circle.fill") }
-                    .accessibilityLabel(T("Hide sidebar"))
+                Button { pin.clear() } label: {
+                    Image(systemName: "xmark").dcFont(size: 11, weight: .semibold).foregroundStyle(Color.dcInk)
+                        .frame(width: 26, height: 26)
+                        .overlay(Circle().stroke(Color.dcLineStrong, lineWidth: 1))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(T("Hide sidebar"))
+                .accessibilityLabel(T("Hide sidebar"))
                     .accessibilityIdentifier("new-sidebar-close")
             }
             .foregroundStyle(Color.dcMuted).padding(12)
