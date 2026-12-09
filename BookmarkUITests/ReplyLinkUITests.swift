@@ -40,9 +40,11 @@ final class ReplyLinkUITests: XCTestCase {
         let start = r.frame.minY
         app.swipeDown()                            // the member scrolls up, toward the top
         sleep(7)
-        // Not pulled back: once you scroll, the page is yours.
-        XCTAssertFalse(r.exists && r.isHittable && abs(r.frame.minY - start) < 2,
-                       "the page was pulled back to the reply after the member scrolled")
+        // Not pulled back: once you scroll, the page is yours. The reply moved down the
+        // screen, or off it.
+        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertTrue(!r.exists || r.frame.minY > start + 50,
+                      "the page was pulled back to the reply after the member scrolled")
     }
 }
 
@@ -80,5 +82,22 @@ extension ReplyLinkUITests {
         XCTAssertTrue(reply(13).exists, "and the ones around it")
         let loadAll = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "Load all messages")).firstMatch
         XCTAssertFalse(loadAll.exists, "still the whole topic")
+    }
+}
+
+extension ReplyLinkUITests {
+    /// The refresh never asks for the whole topic again (`c=` / `all=1`): with
+    /// `DCAMP_FLAG_REFETCH` the fixture marks the replies of a repeat full read.
+    func testRefreshNeverReReadsTheWholeTopic() {
+        let app = XCUIApplication()
+        app.launchEnvironment["DCAMP_BOOKMARKS_TEST"] = "populated"
+        app.launchEnvironment["DCAMP_BOOKMARKS_SCREEN"] = "anchored-navigation"   // topic 100 at reply 12 (c=12)
+        app.launchEnvironment["DCAMP_FLAG_REFETCH"] = "1"
+        app.launch()
+        let reply = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Reply 12:")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        sleep(7)                                   // two refreshes
+        let refetched = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "REFETCHED")).firstMatch
+        XCTAssertFalse(refetched.exists, "a refresh read the whole topic again")
     }
 }

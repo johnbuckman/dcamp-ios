@@ -10,8 +10,8 @@ enum TrixBlock: Identifiable {
     case heading(AttributedString, level: Int)
     case quote([TrixBlock])
     case list(items: [AttributedString], ordered: Bool)
-    /// `size`: the picture's pixel size when the post records it (Trix writes `width` /
-    /// `height` on an uploaded image), so its box can be reserved before it loads.
+    /// `size`: the picture's recorded width/height (Trix writes them on an upload). Only
+    /// the aspect ratio is used, to reserve its box before it loads.
     case image(URL, size: CGSize? = nil)
     case video(URL)
     case youtube(id: String, portrait: Bool)
@@ -43,6 +43,9 @@ enum TrixParser {
 
     /// `parse`, remembered per HTML string: a view re-renders far more often than its post
     /// changes, and parsing is regex work. Bounded, and dropped under memory pressure.
+    /// The result must depend only on the HTML and the server (`parse` makes relative
+    /// links absolute against `AppConfig.assetBase`): switching server calls `clearCache`.
+    /// NSCache is thread-safe, hence `nonisolated(unsafe)`.
     static func cachedParse(_ html: String) -> [TrixBlock] {
         let key = html as NSString
         if let hit = cache.object(forKey: key) { return hit.blocks }
@@ -50,6 +53,7 @@ enum TrixParser {
         cache.setObject(Parsed(blocks), forKey: key, cost: html.utf8.count)
         return blocks
     }
+    static func clearCache() { cache.removeAllObjects() }
     private final class Parsed { let blocks: [TrixBlock]; init(_ b: [TrixBlock]) { blocks = b } }
     nonisolated(unsafe) private static let cache: NSCache<NSString, Parsed> = {
         let c = NSCache<NSString, Parsed>()
@@ -248,6 +252,7 @@ enum TrixParser {
 
     /// A picture's recorded size: `width="1200" height="900"` on the `<img>`, or the
     /// `width`/`height` in a Trix figure's `data-trix-attachment` JSON (HTML-escaped).
+    /// Width and height are each taken from the first of those that has a non-zero value.
     /// Nil when either is missing or zero (Basecamp imports often have neither).
     static func imageSize(_ attrs: String) -> CGSize? {
         func number(_ name: String) -> Int? {

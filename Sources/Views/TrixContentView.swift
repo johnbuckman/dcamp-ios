@@ -345,10 +345,12 @@ struct ZoomableTrixImage: View {
     private static let maxHeight: CGFloat = 420
 
     /// Width over height, when known: the picture's box is then reserved before it
-    /// loads, so nothing below it moves when it arrives.
+    /// loads, so nothing below it moves when it arrives (a load that fails for good still
+    /// falls back to the standard "Image unavailable" placeholder). Clamped, so an odd
+    /// recorded size can't make a sliver or a banner.
     private var aspect: CGFloat? {
         guard let s = recordedSize, s.width > 0, s.height > 0 else { return nil }
-        return s.width / s.height
+        return min(max(s.width / s.height, 0.2), 5)
     }
 
     var body: some View {
@@ -370,24 +372,26 @@ struct ZoomableTrixImage: View {
                     TrixBlockView.placeholder(system: "photo", text: T("Image unavailable"))
                 } else if useOriginal {
                     // the original failed too → wait a moment and try it again
-                    placeholder(progress: true)
+                    placeholder()
                         .task(id: attempt) {
                             try? await Task.sleep(nanoseconds: UInt64(1_500_000_000 * (retries + 1)))
                             retries += 1; attempt += 1
                         }
                 } else {
                     // scaled variant failed → retry with the untouched original
-                    placeholder(progress: true)
+                    placeholder()
                         .onAppear { useOriginal = true }
                 }
             default:
-                placeholder(progress: true)
+                placeholder()
             }
         }
         .id(attempt)
     }
 
-    /// The loaded picture: in its reserved box when the size is known, else fitted.
+    /// The loaded picture: fitted inside its reserved box when the size is known (a
+    /// recorded size that doesn't match the picture letterboxes it, never stretches it),
+    /// else fitted on its own.
     @ViewBuilder private func sized(_ img: Image) -> some View {
         if let r = aspect {
             // The box keeps the recorded ratio; the picture is FITTED inside it. Giving the
@@ -402,17 +406,15 @@ struct ZoomableTrixImage: View {
     }
 
     /// Before the picture arrives: its own box when the size is known, else the
-    /// standard placeholder.
-    @ViewBuilder private func placeholder(progress: Bool) -> some View {
+    /// standard placeholder, with a spinner.
+    @ViewBuilder private func placeholder() -> some View {
         if let r = aspect {
             RoundedRectangle(cornerRadius: 10).fill(.quaternary)
-                .overlay { if progress { ProgressView() } else { Image(systemName: "photo").font(.title2).foregroundStyle(.secondary) } }
+                .overlay { ProgressView() }
                 .aspectRatio(r, contentMode: .fit)
                 .frame(maxWidth: min(Self.maxWidth, Self.maxHeight * r))
-        } else if progress {
-            TrixBlockView.placeholder(system: "photo", text: nil).overlay(ProgressView())
         } else {
-            TrixBlockView.placeholder(system: "photo", text: nil)
+            TrixBlockView.placeholder(system: "photo", text: nil).overlay(ProgressView())
         }
     }
 

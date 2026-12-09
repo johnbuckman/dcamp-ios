@@ -238,6 +238,7 @@ final class SessionStore {
         guard local != AppConfig.useLocalDev else { return }
         await logout()                     // revoke + clear on the current server → .loggedOut
         AppConfig.setUseLocalDev(local)     // subsequent apiURL / OAuth URLs now point at the new server
+        TrixParser.clearCache()             // parsed posts hold the old server's absolute links
     }
 
     /// The server rejected our saved token while the app was running (expired,

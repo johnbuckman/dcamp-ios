@@ -39,8 +39,65 @@ final class ThreadPollTests: XCTestCase {
         let shown = Array(1...5).map { c($0) } + Array(36...40).map { c($0) }
         let u = ThreadPoll.merge(shown: shown, collapsedTotal: 40,
                                  response: response(Array(1...5) + Array(37...41), collapsed: true, total: 41))
-        XCTAssertEqual(u.comments?.last?.id, 41)
+        XCTAssertEqual(u.comments?.map(\.id), Array(1...5) + Array(36...41))
         XCTAssertEqual(u.collapsedTotal, 41)
+    }
+
+    /// More replies arrived than the short answer's tail holds (the app slept, refreshes
+    /// failed): the ones in between can't come from it, so the topic is read again.
+    func testWholeTopicWithRepliesMissingAsksForAReload() {
+        let shown = (1...40).map { c($0) }
+        let u = ThreadPoll.merge(shown: shown, collapsedTotal: nil,
+                                 response: response(Array(1...5) + Array(46...50), collapsed: true, total: 50))
+        XCTAssertTrue(u.needsReload, "41–45 are missing")
+        XCTAssertNil(u.collapsedTotal)
+    }
+
+    func testWholeTopicWithADeletedReplyAsksForAReload() {
+        let shown = (1...40).map { c($0) }
+        let u = ThreadPoll.merge(shown: shown, collapsedTotal: nil,
+                                 response: response(Array(1...5) + Array(35...39), collapsed: true, total: 39))
+        XCTAssertTrue(u.needsReload, "40 was deleted")
+    }
+
+    func testNewRepliesInTheTailNeedNoReload() {
+        let shown = (1...40).map { c($0) }
+        let u = ThreadPoll.merge(shown: shown, collapsedTotal: nil,
+                                 response: response(Array(1...5) + Array(38...42), collapsed: true, total: 42))
+        XCTAssertFalse(u.needsReload)
+        XCTAssertEqual(u.comments?.map(\.id), Array(1...42))
+    }
+
+    /// Nothing shown yet (the first load failed): the first and last few aren't the topic.
+    func testNothingShownAsksForAReload() {
+        let u = ThreadPoll.merge(shown: [], collapsedTotal: nil,
+                                 response: response(Array(1...5) + Array(36...40), collapsed: true, total: 40))
+        XCTAssertTrue(u.needsReload)
+    }
+
+    func testCollapsedTopicThatGotShortIsTakenWhole() {
+        let shown = Array(1...5).map { c($0) } + Array(18...22).map { c($0) }
+        let u = ThreadPoll.merge(shown: shown, collapsedTotal: 22,
+                                 response: response(Array(1...18), collapsed: false, total: 18))
+        XCTAssertEqual(u.comments?.map(\.id), Array(1...18))
+        XCTAssertNil(u.collapsedTotal)
+        XCTAssertFalse(u.needsReload)
+    }
+
+    func testDuplicateIdsDontCrash() {
+        let shown = [c(1), c(2), c(2), c(3)]
+        let u = ThreadPoll.merge(shown: shown, collapsedTotal: 3,
+                                 response: response([1, 2, 3, 4], collapsed: true, total: 5))
+        XCTAssertEqual(u.comments?.last?.id, 4)
+    }
+
+    /// A bot reply that finishes streaming keeps its text but drops the flag.
+    func testStreamingFlagChangeIsAnUpdate() {
+        var streaming = c(5); streaming.streaming = 1
+        let shown = Array(1...4).map { c($0) } + [streaming]
+        let u = ThreadPoll.merge(shown: shown, collapsedTotal: nil,
+                                 response: response(Array(1...5), collapsed: false, total: 5))
+        XCTAssertEqual(u.comments?.last?.streaming, nil)
     }
 
     func testShortTopicIsReplaced() {

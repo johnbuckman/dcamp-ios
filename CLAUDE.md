@@ -163,13 +163,17 @@ are in Claude's private memory / ask John — deliberately not in this repo.
     `installArrowKeyRepeat()` call in AppDelegate.swift; if arrows repeat, delete the file and that call.
 
 18. **Opening a topic part-way down must hold its place while photos load.** Inline photos
-    used to start as a 150-pt placeholder and grow to as much as 420 pt, so a topic opened at a
+    start as a 150-pt placeholder (still true when the post records no size) and grow to as
+    much as 420 pt, so a topic opened at a
     reply (New, the bell, a bookmark) landed there and then drifted off it as each photo above
     arrived. Now `ThreadDetailView` stays hidden behind its spinner until it's at its starting
     place, then a `ScrollPin` puts that place back whenever the page's height changes, until the
-    member touches, scrolls or clicks anything (`UserActivity.last`). `ZoomableTrixImage` reserves
-    a photo's box from the size the post records (`<img width height>` or the Trix attachment
-    JSON, `TrixParser.imageSize`). Repro: `DCAMP_SLOW_IMAGES=1` with `DCAMP_BOOKMARKS_SCREEN=reply`.
+    member touches, scrolls or clicks (`UserActivity.last`), or 8 s pass (`ScrollPin.lifetime`).
+    Keyboard scrolling doesn't count as activity; the time limit covers it. `ZoomableTrixImage`
+    reserves a photo's box from the size the post records (`<img width height>` or the Trix
+    attachment JSON, `TrixParser.imageSize`) and fits the picture inside it, so a wrong recorded
+    size letterboxes rather than stretches. Repro: `DCAMP_BOOKMARKS_TEST=populated
+    DCAMP_SLOW_IMAGES=1 DCAMP_BOOKMARKS_SCREEN=reply`.
 19. **A topic's reply list must stay lazy (`LazyVStack`).** With a plain `VStack` every reply's
     views stay alive, and on the Mac each scroll-wheel event makes SwiftUI hover-hit-test all of
     them (`HoverEventDispatcher` → `ViewResponder.hitTest`): a topic of a few hundred replies froze
@@ -182,6 +186,10 @@ are in Claude's private memory / ask John — deliberately not in this repo.
     refresh kept a topic opened at a reply (bell, bookmark, link) or after Load all downloading
     for as long as it stayed open. The refresh asks for the plain topic (first and last few
     replies) and `ThreadPoll.merge` folds that in without dropping the replies already shown.
+    When every reply is shown and the server's total says some are missing in between (more
+    arrived than the short answer's tail holds) or were deleted, it reads the whole topic again
+    once per total (`Update.needsReload`). `DCAMP_FLAG_REFETCH=1` makes the fixture mark a
+    repeat full read, which `testRefreshNeverReReadsTheWholeTopic` watches for.
 
 ---
 
@@ -215,7 +223,7 @@ pass with the `SIMCTL_CHILD_` prefix:
 | `DCAMP_SHOT_SCREEN` = `board｜thread｜shortthread｜chat｜dms｜dm｜settings｜notifs｜ipadsummary` (`DCAMP_SHOT_THREAD=<id>` picks the thread, `DCAMP_SHOT_BOARD=<id>` the forum; Blog = 5, Docs = 6) | jump straight to a screen **and skip the push prompt** (`notifs` opens the bell sheet: unread rows only) |
 | `DCAMP_SHOT_QUERY=<q>` (+ `DCAMP_SHOT_MORE=1`) | with `DCAMP_SHOT_SCREEN=search`: pre-fill the search query (sim text input doesn't register); `_MORE` expands the "Show N more results…" tail after 3s |
 | `DCAMP_BOOKMARKS_TEST=populated` + `DCAMP_BOOKMARKS_SCREEN` = `home｜bookmarks｜thread｜reply｜big｜anchored-navigation｜dm｜dm-search｜search｜bell｜activity` | offline fixture (`BookmarkFixture.swift`, DEBUG only): signs in a test member and serves bookmarks, a thread, a 100-message DM (paged 40 at a time) and one DM search hit, with no server; `dm-search` opens that DM at message 5; `reply` opens topic 101 at reply 1036 (a link to a reply); `big` opens topic 102, 400 formatted replies with a photo in every 8th; `bell` opens the bell sheet (unread rows), `activity` the full Recent activity feed |
-| `DCAMP_SLOW_IMAGES=1` (with the bookmark fixture) | ten photos in replies 1026–1035 of topic 101 that arrive late (the first after 1 s, then every 0.4 s); even ids carry a Trix-style size, odd ids none. `=all` puts one in every reply of 101 (each 0.3 s late), for scroll checks. Each fetch is logged to stderr as `FIXTURE-IMAGE requested …` |
+| `DCAMP_SLOW_IMAGES=1` (with the bookmark fixture) | ten photos in replies 1026–1035 of topic 101 that arrive late (the first after 1 s, then every 0.4 s); even ids carry a Trix-style size, odd ids none. `=all` puts one in every reply of 101 (each 0.3 s late), for scroll checks. Topic 102 (`big`) always has its photos, 0.3 s each, with or without this flag. Each fetch is logged to stderr as `FIXTURE-IMAGE requested …` |
 | `DCAMP_NEW_TEST` = `populated｜empty｜error｜topics-error｜read-error｜late｜many` (with `DCAMP_BOOKMARKS_TEST=populated`; `DCAMP_BOOKMARKS_SCREEN=new` opens the New page) | offline `new_for_you` / `new_for_you_read` (`NewForYouFixture.swift`): 36 topics over two pages with a same-second tie at the page break, forward-only read positions, and opening a topic marks it read. `error` fails the list, bell and DM list, `topics-error` only the list, `read-error` fails marks, `late` lands a reply on topic 101 just before the first mark (it must stay unread), `many` makes 236 topics (a three-digit count). Only while it is set, it also serves `activity_feed`/`activity_read` (mentions in topic 100 and the Chat Room) and `dm_conversations`/`mark_read` (group DM 8 with 2 unread), with read state. Its bell has a reaction roundup too, cleared only by `boosts=1` (not by `mark_read`, so tests show the app clears it) |
 | `DCAMP_BOOKMARKS_TEST` = `activity｜activity-caught-up｜activity-error｜activity-flaky｜activity-then-fail｜activity-read-error｜activity-auth-lost` | the activity feed (bell / Recent activity) offline: `activity` = one unread mention + read history, `-caught-up` = read history only, `-error` = every load fails, `-flaky` = the first load fails then as `activity`, `-then-fail` = caught up then every load fails, `-read-error` = `activity_read` fails, `-auth-lost` = the load answers "Please log in…". Other modes fail `activity_feed` |
 

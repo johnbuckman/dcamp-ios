@@ -10,6 +10,9 @@ enum BookmarkFixture {
     static var slowImages: Bool { ProcessInfo.processInfo.environment["DCAMP_SLOW_IMAGES"] != nil }
     /// `DCAMP_SLOW_IMAGES=all`: a photo in every reply of topic 101, each 0.3 s late (scroll load).
     static var photoEveryReply: Bool { ProcessInfo.processInfo.environment["DCAMP_SLOW_IMAGES"] == "all" }
+    /// `DCAMP_FLAG_REFETCH`: a repeat full read of a topic (`c=` or `all=1` after the first)
+    /// marks its replies " REFETCHED", so a UI test can see a refresh that re-reads it all.
+    static var flagRefetch: Bool { ProcessInfo.processInfo.environment["DCAMP_FLAG_REFETCH"] != nil }
     static let author = Person(id: -5, name: "Test member", initials: "TM")
     /// A shot preview blob: pressure rising to 9 bar, flow to 2 ml/s, weight to 36 g.
     static var shotPreview: String {
@@ -35,6 +38,8 @@ enum BookmarkFixture {
 actor BookmarkFixtureServer {
     static let shared = BookmarkFixtureServer()
     private var items: [BookmarkItem]
+    /// Full reads (`c=` / `all=1`) per topic, for `BookmarkFixture.flagRefetch`.
+    private var fullReads: [Int: Int] = [:]
     /// DM people-picker tests: 21 is a 1:1 with another member, 22 a Derek DM.
     private var dmMembers: [Int: [Person]] = [
         21: [BookmarkFixture.author, Person(id: -6, name: "Other member", initials: "OM")],
@@ -116,6 +121,8 @@ actor BookmarkFixtureServer {
             // Topic 102 is a long one (DCAMP_BOOKMARKS_SCREEN=big): 400 replies of a few
             // formatted paragraphs, a photo in every 8th, for checking scroll cost.
             let count = mid == 101 ? 60 : mid == 102 ? 400 : 40
+            if params["c"] != nil || params["all"] == "1" { fullReads[mid, default: 0] += 1 }
+            let refetched = BookmarkFixture.flagRefetch && fullReads[mid, default: 0] > 1 ? " REFETCHED" : ""
             let offset = mid == 101 ? 1000 : mid == 102 ? 2000 : 0
             // DCAMP_SLOW_IMAGES: photos in the replies just above 101's first unread (1036)
             // that arrive late and grow from the placeholder, as they do on a real network.
@@ -134,7 +141,7 @@ actor BookmarkFixtureServer {
                 // Reply 36 of topic 100 links back to reply 12 of the same topic, like a quote's
                 // "wrote:" link (12 is in the collapsed middle unless the whole topic is shown).
                 let text = mid == 100 && $0 == 36 ? "<p>Reply 36: as <a href=\"#/message/100?c=12\">reply twelve</a> said.</p>"
-                    : mid != 102 ? "<p>Reply \(id): saved comment destination.</p>"
+                    : mid != 102 ? "<p>Reply \(id): saved comment destination.\(refetched)</p>"
                     : "<div>Reply \(id): I tried the <strong>new profile</strong> with a finer grind and it ran much slower than before.<br><br>"
                     + "Settings were <em>18 g in, 36 g out</em>, about 32 seconds. See <a href=\"https://decentespresso.com/docs\">the docs</a> for the rest.<br><br>"
                     + "Anyone else seeing this on the latest firmware? It started after the update last week.</div>"
@@ -275,8 +282,9 @@ actor BookmarkFixtureServer {
         DcampAPI.APIError(message: "Bookmark test service unavailable", code: "fixture")
     }
 }
-/// Serves the slow-image fixture's photos: a 1200×900 picture per URL, each later than
-/// the last (photo-1026 after 1 s, then every 0.4 s), like a real feed of uploads.
+/// Serves the fixture's photos, a 1200×900 PNG per URL. photo-1026…1035 come
+/// 1 s + 0.4 s × (id − 1026) after they're requested, like a real feed of uploads; topic
+/// 102's photos and `DCAMP_SLOW_IMAGES=all` come after 0.3 s.
 final class FixtureImageProtocol: URLProtocol {
     static let host = "fixture-images.invalid"
     nonisolated(unsafe) private static var installed = false

@@ -27,14 +27,19 @@ struct ThreadDetailView: View {
     /// Load all or a filter change even though the replies were unread.
     @State private var entryPosition: ThreadReadingPosition?
     /// False from opening until the page is at its starting place (a linked reply, the
-    /// first unread, or the end), so it never shows the top first and then jumps.
+    /// first unread, the end, or the top), so it never shows the top first and then jumps.
     @State private var positioned = false
     /// The place being held while the page settles (photos above it load and grow).
-    /// Dropped as soon as the member touches, scrolls or clicks anything.
+    /// Let go at the next height change after the member touches, scrolls or clicks
+    /// (`UserActivity`), or once `ScrollPin.lifetime` has passed. Keyboard scrolling isn't
+    /// counted as activity; the time limit covers it.
     @State private var pin: ScrollPin?
-    /// The topic whose starting place has been set. Coming Back to this screen reruns its
-    /// task: it then refreshes without hiding the page or moving it.
+    /// The topic whose starting place has been set (only once it has loaded). Coming Back
+    /// to this screen reruns its task: it then refreshes without hiding the page or moving it.
     @State private var positionedFor: Int?
+    /// "<topic>:<total>" the refresh last re-read the whole topic for (see `ThreadPoll.Update.needsReload`):
+    /// once per total, so a count the server never matches can't bring back a full read every 3 s.
+    @State private var reloadedFor: String?
     @State private var showAll = false          // "Load all messages" pressed for this thread
     @State private var collapsedTotal: Int?     // real comment count while the server sent a collapsed window
     @State private var collapsedHead = 10       // how many of `comments` are the head (the rest is the tail)
@@ -96,7 +101,7 @@ struct ThreadDetailView: View {
     }
     private var hiddenCount: Int { comments.count - visibleComments.count }
 
-    /// The first comment posted after the viewer's previous visit (for the marker).
+    /// The first comment among `shown` posted after the viewer's previous visit (for the marker).
     private func firstUnread(in shown: [Comment]) -> Int? {
         guard let lv = lastVisit, lv > 0 else { return nil }
         return shown.first(where: { ($0.createdAt ?? 0) > lv })?.id
@@ -281,6 +286,7 @@ struct ThreadDetailView: View {
             let first = positionedFor != currentID
             if first { entryPosition = nil; pin = nil; positioned = false }
             await load()
+            guard !Task.isCancelled else { return }   // a newer task owns the page now
             guard first else { positioned = true; return await poll() }
             // A failed first load is retried quietly (its error stays on screen) until it, or
             // Try again, works; only then is there a place to open at. Only errors that may pass
@@ -299,7 +305,7 @@ struct ThreadDetailView: View {
             entryPosition = initialReadingPosition
             // Deep links take priority, then unread replies. Already-read topics
             // open at the end, where the caught-up message makes their state clear.
-            // Hidden until it's there: one layout pass, then a jump nobody sees.
+            // Hidden until it's there: a short wait for layout, then a jump nobody sees.
             try? await Task.sleep(nanoseconds: 50_000_000)
             guard !Task.isCancelled else { return }
             switch entryPosition ?? .top {
@@ -312,7 +318,7 @@ struct ThreadDetailView: View {
             }
             if let pin { proxy.scrollTo(pin.id, anchor: pin.anchor) }
             positioned = true
-            positionedFor = currentID
+            if message != nil { positionedFor = currentID }   // only a topic that loaded has its place
             await poll()
         }
         }
@@ -328,7 +334,8 @@ struct ThreadDetailView: View {
     }
 
     /// Put the held place back after the page's height changed, unless the member has
-    /// done anything since it was set (then they're in charge of the scroll).
+    /// done anything since it was set (then they're in charge of the scroll) or the pin is
+    /// older than `ScrollPin.lifetime`.
     private func holdPin(_ proxy: ScrollViewProxy) {
         guard let p = pin else { return }
         // Let go once the member does anything, and in any case after a few seconds:
@@ -735,8 +742,9 @@ struct ThreadDetailView: View {
     }
 
     /// `message` params: all=1 once "Load all messages" was pressed; c=<cid> for a deep
-    /// link into the opening thread, so the server never collapses away the anchor. Opening
-    /// and Load all only: the 3-second refresh uses `ThreadPoll.params`.
+    /// link into the opening thread, so the server never collapses away the anchor. Every
+    /// `load()` (opening, coming back to the screen, Load all, after an edit) sends these;
+    /// the 3-second refresh uses `ThreadPoll.params`.
     private var messageParams: [String: String] {
         var p = ["id": String(currentID)]
         if showAll { p["all"] = "1" }
@@ -875,6 +883,12 @@ struct ThreadDetailView: View {
         guard currentID == requestedID else { return }   // ignore a reply for another topic
         bookmarks.applyThread(resp.bookmarks, messageID: requestedID, at: revision)
         let u = ThreadPoll.merge(shown: comments, collapsedTotal: collapsedTotal, response: resp)
+        let key = "\(requestedID):\(resp.total ?? -1)"
+        if u.needsReload, reloadedFor != key {
+            reloadedFor = key
+            await load()       // the whole topic again, once (messageParams: c= / all=1)
+            return
+        }
         if let c = u.comments { comments = c }
         if collapsedTotal != u.collapsedTotal { collapsedTotal = u.collapsedTotal }
         if resp.message.boosts?.list.count != message?.boosts?.list.count { message = resp.message }
@@ -895,12 +909,21 @@ enum ThreadPoll {
         var comments: [Comment]?
         /// Replies in the topic while only some are shown; nil when all of them are.
         var collapsedTotal: Int?
+        /// Every reply is meant to be shown, but the short answer can't bring them all: the
+        /// topic's total says some are missing between its first and last few (more arrived
+        /// than its tail holds: the app slept, refreshes failed, a burst of replies), some
+        /// were deleted, or nothing is shown yet. Read the whole topic again, once.
+        var needsReload = false
     }
 
-    /// Fold a poll's answer into what's on screen. When every reply is shown (Load all, or
-    /// opened at a reply) and the answer is only the first and last few, the replies are
-    /// kept, changed ones updated and new ones added at the end; a reply deleted from the
-    /// middle stays until the topic is opened again.
+    /// Fold a poll's answer into what's on screen.
+    /// - An uncollapsed answer to an uncollapsed view replaces it (a deleted reply goes).
+    /// - A collapsed answer is merged: changed replies are updated, new ones added at the
+    ///   end, and nothing is removed. A collapsed view follows the server's `total`; a
+    ///   collapsed view whose answer is no longer collapsed takes it whole.
+    /// - With every reply shown (Load all, or opened at a reply), the merge stays whole
+    ///   (`collapsedTotal` nil) and asks for `needsReload` when its count doesn't match
+    ///   the server's total.
     static func merge(shown: [Comment], collapsedTotal: Int?, response resp: MessageResponse) -> Update {
         let fresh = resp.comments ?? []
         guard resp.isCollapsed || collapsedTotal != nil else {
@@ -916,7 +939,10 @@ enum ThreadPoll {
                 if merged[i].body != c.body || merged[i].streaming != c.streaming { merged[i] = c; changed = true }
             } else { merged.append(c); changed = true }
         }
-        guard collapsedTotal != nil else { return Update(comments: changed ? merged : nil, collapsedTotal: nil) }
+        guard collapsedTotal != nil else {
+            let missing = shown.isEmpty || (resp.total.map { $0 != merged.count } ?? false)
+            return Update(comments: changed ? merged : nil, collapsedTotal: nil, needsReload: missing)
+        }
         if resp.isCollapsed { return Update(comments: changed ? merged : nil, collapsedTotal: max(resp.total ?? 0, merged.count)) }
         return Update(comments: fresh, collapsedTotal: nil)    // the topic got short enough to show whole
     }
