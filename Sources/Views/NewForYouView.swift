@@ -342,8 +342,8 @@ struct NewForYouRow: View {
 }
 
 /// New docked on the left (iPad/Mac), from "Show in sidebar" (the home list or the page), like a pinned
-/// summary or Bookmarks. Rows open on the right and leave the panel at once, so you can
-/// work down the list while it stays put. A mark (the row's Mark read button, swipe or right-click) is sent at once:
+/// summary or Bookmarks. Rows open on the right; the opened row stays, highlighted, until
+/// another is opened, then leaves, so you can work down the list while it stays put. A mark (the row's Mark read button, swipe or right-click) is sent at once:
 /// there's no page to leave, so nothing is held for undo here.
 struct NewForYouSidebarView: View {
     let store: NewForYouStore

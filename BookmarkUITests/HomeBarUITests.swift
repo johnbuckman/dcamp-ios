@@ -60,4 +60,26 @@ final class HomeBarUITests: XCTestCase {
         XCTAssertFalse(retry.exists)
     }
 
+    /// An error belongs to its window: picking another window (with a cached summary)
+    /// shows that summary, not the old error.
+    func testAFailedSummaryGoesWhenAnotherWindowIsPicked() {
+        let app = launchHome(summaryFails: true)
+        let window = app.buttons["summary-window"]
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+        window.tap()
+        XCTAssertTrue(app.buttons["past 7 days"].waitForExistence(timeout: 5))
+        app.buttons["past 7 days"].tap()
+        let go = app.buttons["summary-go"]
+        let summarize = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Summarize"), object: go)
+        XCTAssertEqual(XCTWaiter.wait(for: [summarize], timeout: 5), .completed, go.label)
+        go.tap()
+        let error = app.descendants(matching: .any)["summary-error"]
+        XCTAssertTrue(error.waitForExistence(timeout: 8))
+        window.tap()
+        XCTAssertTrue(app.buttons["past 2 days"].waitForExistence(timeout: 5))
+        app.buttons["past 2 days"].tap()                 // cached: shown at once
+        XCTAssertTrue(app.staticTexts["Fixture summary of the last two days."].waitForExistence(timeout: 8))
+        XCTAssertFalse(error.exists, "the 7-day error went with its window")
+    }
+
 }

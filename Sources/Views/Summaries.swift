@@ -68,10 +68,11 @@ struct SummarizeBar<Extra: View>: View {
     var besideWindow: AnyView? = nil
     /// Something else opened under the bar (the home page's New list): close the summary,
     /// as the web does. `onExpand` is told when the member opens the summary, so that can
-    /// close; a summary that arrives by itself (a peek) waits while the other is open.
+    /// close; a summary that arrives by itself (a peek) doesn't open while the other is
+    /// open (it's loaded, so opening it later is instant).
     var otherOpen = false
     var onExpand: () -> Void = {}
-    /// Shown after the buttons (the home page's Email summaries).
+    /// Shown after the buttons (on home: the New pill on iPad/Mac, then Email summaries).
     @ViewBuilder var extra: () -> Extra
 
     @Environment(SummaryPin.self) private var pin
@@ -214,6 +215,7 @@ struct SummarizeBar<Extra: View>: View {
         let w = window, d = windowDays
         guard let r = await SummaryLoader.peek(kind, days: d), !Task.isCancelled, w == window else { return }
         html = r.summary; mine = (r.mine?.isEmpty == false) ? r.mine : nil; asOf = r.asOf; shownWindow = w
+        loadError = nil
         if show && !otherOpen { expanded = true }
     }
 
@@ -231,7 +233,10 @@ struct SummarizeBar<Extra: View>: View {
             let r = try await SummaryLoader.load(kind, days: windowDays)
             html = r.html; mine = r.mine; asOf = nil; shownWindow = w
         } catch {
-            loadError = await SummaryLoader.message(for: error, session: session)
+            let message = await SummaryLoader.message(for: error, session: session)
+            // Another window was picked meanwhile: its summary isn't this one's to replace.
+            guard w == window else { return }
+            loadError = message
         }
     }
     private func pinToSidebar() {
@@ -302,19 +307,22 @@ struct SummarySidebarView: View {
     private var pinKey: String { "\(String(describing: pin.kind))-\(pin.days)" }
     private func load() async {
         guard let kind = pin.kind else { return }
-        loading = true; defer { loading = false }
+        // A newer pin replaced this load (its .task was cancelled): leave the panel to it.
+        loading = true; defer { if !Task.isCancelled { loading = false } }
         loadError = nil
         do {
             let r = try await SummaryLoader.load(kind, days: pin.days)
+            guard !Task.isCancelled else { return }
             html = r.html; mine = r.mine
         } catch {
+            guard let message = await SummaryLoader.message(for: error, session: session) else { return }
             html = nil; mine = nil
-            loadError = await SummaryLoader.message(for: error, session: session)
+            loadError = message
         }
     }
 }
 
-/// A summary that couldn't be made: say so, with Try again (never an empty panel).
+/// A summary that couldn't be made: say so, with Try again (not an empty panel).
 struct SummaryErrorView: View {
     let message: String
     let retry: () -> Void

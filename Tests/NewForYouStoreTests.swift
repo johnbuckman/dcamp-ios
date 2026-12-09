@@ -461,6 +461,61 @@ final class NewForYouStoreTests: XCTestCase {
         let limit = await server.lastListLimit
         XCTAssertEqual(limit, 1, "no list showing: a one-row count")
         XCTAssertEqual(after["activity_feed", default: 0], before["activity_feed", default: 0])
+        // A stray disappear doesn't leave the counter below zero: one list appearing
+        // afterwards still counts as showing.
+        s.listDisappeared(); s.listAppeared()
+        let list0 = await server.requests
+        async let list: Void = s.refreshInPlace()
+        async let count: Void = s.refreshCount()
+        _ = await (list, count)
+        let list1 = await server.requests
+        XCTAssertEqual(list1["new_for_you", default: 0] - list0["new_for_you", default: 0], 1, "the count rode on the list")
+    }
+
+    /// Two refreshes asked together (home's count and its list) share one read.
+    func testAPlainSecondRefreshSharesTheRunningOne() async throws {
+        let (s, server) = store(latency: .milliseconds(200))
+        await s.load()
+        let before = await server.requests
+        async let first: Void = s.refreshInPlace()
+        try await Task.sleep(for: .milliseconds(50))
+        await s.refreshInPlace(freshAfter: .distantPast)          // older than the running one
+        await s.refreshInPlace()
+        await first
+        let after = await server.requests
+        XCTAssertEqual(after["new_for_you", default: 0] - before["new_for_you", default: 0], 1)
+    }
+
+    /// Marks that finish sending during an in-place refresh: its total may still count
+    /// them, so it's asked again (once).
+    func testARefreshThatCrossesAMarkAsksAgain() async throws {
+        let (s, server) = store(latency: .milliseconds(200))
+        await s.load()
+        let row = s.rows[0]
+        s.mark(row)
+        let before = await server.requests
+        let sending = Task { await s.flush() }                     // on its way…
+        try await Task.sleep(for: .milliseconds(50))
+        await s.refreshInPlace()                                   // …and lands mid-read
+        _ = await sending.value
+        let after = await server.requests
+        XCTAssertEqual(after["new_for_you", default: 0] - before["new_for_you", default: 0], 2, "asked again after the mark")
+        XCTAssertEqual(s.count, 35)
+        XCTAssertFalse(s.visibleEntries.contains { $0.id == NewForYouEntry.topic(row, mentions: []).id })
+    }
+
+    /// After Mark everything the mention and DM rows go too, not only the count.
+    func testAfterMarkEverythingReReadsMentionsAndDMs() async throws {
+        let (s, server) = store()
+        await s.load()
+        XCTAssertFalse(s.mentions.isEmpty && s.dms.isEmpty, "the fixture has mention or DM rows")
+        _ = try await server.data("mark_read", ["scope": "all"])
+        let before = await server.requests
+        await s.afterMarkEverything()
+        let after = await server.requests
+        XCTAssertEqual(after["activity_feed", default: 0] - before["activity_feed", default: 0], 1)
+        XCTAssertTrue(s.mentions.isEmpty, "\(s.mentions.count) mentions left")
+        XCTAssertTrue(s.dms.isEmpty, "\(s.dms.count) DMs left")
     }
 
     /// The sidebar re-reads after a navigation; a refresh still running from before it
@@ -482,8 +537,8 @@ final class NewForYouStoreTests: XCTestCase {
     }
 
     /// Load more while the list is being re-read in place would append after the old cursor
-    /// (skipping or repeating rows): it waits for the refresh instead.
-    func testLoadMoreWaitsForAnInPlaceRefresh() async throws {
+    /// (skipping or repeating rows): it's skipped while the refresh runs.
+    func testLoadMoreIsSkippedDuringAnInPlaceRefresh() async throws {
         let (s, _) = store(latency: .milliseconds(200))
         await s.load()
         let before = s.rows.map(\.mid)
