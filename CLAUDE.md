@@ -221,6 +221,21 @@ xcodebuild -scheme Dcamp -destination "platform=iOS Simulator,id=$UDID" -configu
 xcrun simctl install "$UDID" build-sim/Build/Products/Debug-iphonesimulator/dcamp.app
 ```
 
+**Tests: run the UI tests a change touches, not the whole suite.** Unit tests (scheme `Dcamp`)
+take a few minutes; run them all. The UI suite (scheme `DcampBookmarks`, target
+`DcampBookmarkUITests`) takes ~25 min even with parallel workers, so while iterating run only the
+classes that cover the changed screens: grep `BookmarkUITests/` for the screen's accessibility
+identifiers, its strings (a renamed label or placeholder breaks tests on other screens too) and its
+`DCAMP_BOOKMARKS_SCREEN` value, then pass each class:
+```bash
+xcodebuild test -scheme DcampBookmarks -destination "platform=iOS Simulator,id=$UDID" \
+  -derivedDataPath build-ui CODE_SIGNING_ALLOWED=NO \
+  -only-testing:DcampBookmarkUITests/SearchButtonUITests -only-testing:DcampBookmarkUITests/DMHistoryUITests
+```
+Run the full suite (add `-parallel-testing-enabled YES -parallel-testing-worker-count 3`) once
+before a PR, or when a change touches shared code (`MainView`, `DcampTheme`, the fixtures,
+`SessionStore`).
+
 **Headless test harness** (DEBUG + env-gated, in `SessionStore.start()` / `MainView.startLive()`) —
 pass with the `SIMCTL_CHILD_` prefix:
 
