@@ -232,9 +232,10 @@ xcodebuild test -scheme DcampBookmarks -destination "platform=iOS Simulator,id=$
   -derivedDataPath build-ui CODE_SIGNING_ALLOWED=NO \
   -only-testing:DcampBookmarkUITests/SearchButtonUITests -only-testing:DcampBookmarkUITests/DMHistoryUITests
 ```
-Run the full suite (add `-parallel-testing-enabled YES -parallel-testing-worker-count 3`) once
-before a PR, or when a change touches shared code (`MainView`, `DcampTheme`, the fixtures,
-`SessionStore`).
+Run the full suite (add `-parallel-testing-enabled YES -parallel-testing-worker-count 3`) only when
+a change reaches shared code that every screen goes through (`MainView`, `DcampTheme`,
+`SessionStore`, `DcampAPI`, the fixture's shared plumbing), not as a routine step before a PR: a
+change confined to one screen is covered by that screen's classes.
 
 **Headless test harness** (DEBUG + env-gated, in `SessionStore.start()` / `MainView.startLive()`) —
 pass with the `SIMCTL_CHILD_` prefix:
