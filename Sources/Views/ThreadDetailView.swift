@@ -31,6 +31,8 @@ struct ThreadDetailView: View {
     @State private var collapsedHead = 10       // how many of `comments` are the head (the rest is the tail)
     @State private var loadingAll = false
     @State private var loading = false
+    @State private var loadError: String?        // the first load failed: shown in place of the topic, with Try again
+    @State private var rowChanges = 0            // bumped when Follow/Mute land, so an older reload can't undo them
     @State private var editingMessage: MessageDetail?
     @State private var editingComment: Comment?
     @State private var composerModel = ComposerModel()
@@ -65,7 +67,7 @@ struct ThreadDetailView: View {
     private var siblingIndex: Int? { router.threadSiblings.firstIndex(of: currentID) }
     private var prevSibling: Int? { guard let i = siblingIndex, i > 0 else { return nil }; return router.threadSiblings[i - 1] }
     private var nextSibling: Int? { guard let i = siblingIndex, i < router.threadSiblings.count - 1 else { return nil }; return router.threadSiblings[i + 1] }
-    private func goto(_ id: Int) { message = nil; comments = []; resetCollapse(); currentID = id }
+    private func goto(_ id: Int) { message = nil; comments = []; loadError = nil; resetCollapse(); currentID = id }
     private func resetCollapse() { showAll = false; collapsedTotal = nil; collapsedHead = 10 }
     /// Comments the server left out of a collapsed thread (0 when uncollapsed).
     private var hiddenMiddle: Int { max(0, (collapsedTotal ?? 0) - comments.count) }
@@ -140,13 +142,20 @@ struct ThreadDetailView: View {
                     }
                     composerSection.id("composer")
                     Color.clear.frame(height: 1).id("thread-bottom")
+                } else if let loadError {   // stays up during the quiet retries (no spinner flicker)
+                    ContentUnavailableView {
+                        Label(T("Couldn’t load this thread"), systemImage: "exclamationmark.triangle")
+                    } description: { Text(loadError) } actions: {
+                        Button(T("Try again")) { Task { await load() } }.disabled(loading)
+                    }
+                    .accessibilityIdentifier("thread-load-error")
                 }
             }
             .padding(18).dcColumn()
         }
         .background(Color.dcBg)
         .scrollContentBackground(.hidden)
-        .overlay { if loading && message == nil { ProgressView() } }
+        .overlay { if loading && message == nil && loadError == nil { ProgressView() } }
         .navigationTitle(message?.displaySubject ?? "")
         .navigationBarTitleDisplayMode(.inline)
         // errorAlert (Components.swift) keeps this modifier chain light enough to type-check.
@@ -232,6 +241,15 @@ struct ThreadDetailView: View {
         .task(id: currentID) {
             entryPosition = nil
             await load()
+            // A failed first load is retried quietly on the poll's pace (its error stays on
+            // screen) until it, or Try again, works; only then is there a place to open at.
+            var ticks = 0   // quarter seconds: a Try again that works is noticed quickly
+            while message == nil, loadError != nil, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                ticks += 1
+                if ticks % 12 == 0, message == nil, !loading, !Task.isCancelled { await load() }
+            }
+            guard !Task.isCancelled else { return }
             entryPosition = initialReadingPosition
             // Deep links take priority, then unread replies. Already-read topics
             // open at the end, where the caught-up message makes their state clear.
@@ -432,6 +450,7 @@ struct ThreadDetailView: View {
                 let r = try await api.threadMute(messageID: id, mute: !isMuted)
                 guard currentID == id else { return }   // moved on to another topic meanwhile
                 muted = r.muted
+                rowChanges += 1
                 // the Follow toggle shows it at once (muting unfollows)
                 if following != nil, let f = r.following { following = f }
                 bookmarkNotice = r.muted ? T("Muted: no notifications, and this thread is left out of your summaries.") : T("Unmuted.")
@@ -573,6 +592,7 @@ struct ThreadDetailView: View {
                 let now = try await api.threadFollow(id: topic, follow: !on)
                 guard currentID == topic else { return }   // moved on to another topic meanwhile
                 following = now
+                rowChanges += 1
                 if muted != nil { muted = !now }   // Follow unmutes, Unfollow mutes (same server row)
                 bookmarkNotice = now ? T("Following this thread.")
                     : T("You won’t be notified about this thread any more, and it’s left out of your summaries.")
@@ -641,7 +661,11 @@ struct ThreadDetailView: View {
         return p
     }
 
-    private func load() async {
+    /// Load (or reload) the topic. A failed first load shows an error with Try again in place of
+    /// the topic; a failed reload (after pin, delete, edit, "Load all"…) keeps what's shown and
+    /// says so. Returns whether it loaded.
+    @discardableResult
+    private func load() async -> Bool {
         loading = true; defer { loading = false }
         #if DEBUG
         if ThreadReadingFixture.mode != nil {
@@ -650,18 +674,34 @@ struct ThreadDetailView: View {
             comments = response.comments ?? []
             lastVisit = response.lastVisit
             applyCollapse(response)
-            return
+            return true
         }
         #endif
-        let revision = bookmarks.revision, requestedID = currentID
-        if let resp: MessageResponse = try? await api.call("message", messageParams) {
+        let revision = bookmarks.revision, requestedID = currentID, rowRevision = rowChanges
+        do {
+            let resp: MessageResponse = try await api.call("message", messageParams)
+            guard currentID == requestedID else { return false }   // moved on to another topic meanwhile
             bookmarks.applyThread(resp.bookmarks, messageID: requestedID, at: revision)
             message = resp.message
             comments = resp.comments ?? []
-            following = session.me == nil ? nil : resp.following?.on
-            muted = session.me == nil ? nil : resp.muted?.on
+            // A Follow/Mute that landed while this was in flight is newer than this reply.
+            if rowChanges == rowRevision {
+                following = session.me == nil ? nil : resp.following?.on
+                muted = session.me == nil ? nil : resp.muted?.on
+            }
             if lastVisitFor != requestedID { lastVisit = resp.lastVisit; lastVisitFor = requestedID }
             applyCollapse(resp)
+            loadError = nil
+            return true
+        } catch {
+            // Leaving the screen or switching topics cancels the request: nothing to report.
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
+                || currentID != requestedID { return false }
+            if let e = error as? DcampAPI.APIError, e.isAuthLost { await session.authLost(); return false }
+            let text = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription
+            if message == nil { loadError = text }
+            else { fail(T("Couldn’t refresh thread"), error) }
+            return false
         }
     }
     private func applyCollapse(_ resp: MessageResponse) {
@@ -675,7 +715,10 @@ struct ThreadDetailView: View {
     private func loadAll() {
         loadingAll = true
         showAll = true
-        Task { await load(); loadingAll = false }
+        Task {
+            if !(await load()) { showAll = false }   // still collapsed: keep polling the collapsed window
+            loadingAll = false
+        }
     }
 
     /// Last comment of the collapsed head window — the "Load all" row goes after it.
@@ -707,8 +750,11 @@ struct ThreadDetailView: View {
         #if DEBUG
         if ThreadReadingFixture.mode != nil { return }
         #endif
+        // The first load failed: retry it quietly on the poll's pace (its error stays on screen).
+        if message == nil { return }   // the opening task retries a failed first load
         let revision = bookmarks.revision, requestedID = currentID
-        guard let resp: MessageResponse = try? await api.call("message", messageParams) else { return }
+        guard let resp: MessageResponse = try? await api.call("message", messageParams),
+              currentID == requestedID else { return }   // polls stay quiet; ignore a reply for another topic
         bookmarks.applyThread(resp.bookmarks, messageID: requestedID, at: revision)
         let fresh = resp.comments ?? []
         if resp.isCollapsed || collapsedTotal != nil {
