@@ -212,6 +212,7 @@ pass with the `SIMCTL_CHILD_` prefix:
 | `DCAMP_SHOT_QUERY=<q>` (+ `DCAMP_SHOT_MORE=1`) | with `DCAMP_SHOT_SCREEN=search`: pre-fill the search query (sim text input doesn't register); `_MORE` expands the "Show N more results…" tail after 3s |
 | `DCAMP_BOOKMARKS_TEST=populated` + `DCAMP_BOOKMARKS_SCREEN` = `home｜bookmarks｜thread｜reply｜big｜anchored-navigation｜dm｜dm-search｜search` | offline fixture (`BookmarkFixture.swift`, DEBUG only): signs in a test member and serves bookmarks, a thread, a 100-message DM (paged 40 at a time) and one DM search hit, with no server; `dm-search` opens that DM at message 5; `reply` opens topic 101 at reply 1036 (a link to a reply); `big` opens topic 102, 400 formatted replies with a photo in every 8th |
 | `DCAMP_SLOW_IMAGES=1` (with the bookmark fixture) | ten photos in replies 1026–1035 of topic 101 that arrive late (the first after 1 s, then every 0.4 s); even ids carry a Trix-style size, odd ids none. `=all` puts one in every reply of 101 (each 0.3 s late), for scroll checks. Each fetch is logged to stderr as `FIXTURE-IMAGE requested …` |
+| `DCAMP_NEW_TEST` = `populated｜empty｜error｜topics-error｜read-error｜late｜many` (with `DCAMP_BOOKMARKS_TEST=populated`; `DCAMP_BOOKMARKS_SCREEN=new` opens the New page) | offline `new_for_you` / `new_for_you_read` (`NewForYouFixture.swift`): 36 topics over two pages with a same-second tie at the page break, forward-only read positions, and opening a topic marks it read. `error` fails the list, bell and DM list, `topics-error` only the list, `read-error` fails marks, `late` lands a reply on topic 101 just before the first mark (it must stay unread), `many` makes 236 topics (a three-digit count). Only while it is set, it also serves `activity_feed`/`activity_read` (mentions in topic 100 and the Chat Room) and `dm_conversations`/`mark_read` (group DM 8 with 2 unread), with read state. Its bell has a reaction roundup too, cleared only by `boosts=1` (not by `mark_read`, so tests show the app clears it) |
 
 ```bash
 env SIMCTL_CHILD_DCAMP_SMOKE_EMAIL="$TEST_EMAIL" \
@@ -302,6 +303,22 @@ bot replies; coffee-cup app icon.
   (passive tap/pan recognizers on every window + send + becoming active) snaps it back within 1s.
   Timed DM refreshes send `idle=<secs>`; the server skips mark-active / Basecamp ping sync when
   idle > 300 (`dcamp_dm_thread_json`, /d lib/dcamp_app.tcl 1.201).
+- **New for you (#11)**: a "New" pill on home (beside the window picker on a phone, after Recent
+  activity on iPad/Mac; red count = `new_for_you` `total_topics`) pushes `Dest.newForYou`
+  (`NewForYouView`, a full page like a forum), one row per topic with unread posts, merged with
+  unread mentions (bell `activity_feed`, kind `mention`; one in a listed topic only badges that
+  topic's row), DM conversations with `unread` > 0, and the bell's reaction roundup (`boostsum`,
+  no ids: one "Reactions on your posts" row that opens `Dest.reactions`, cleared with
+  `activity_read boosts=1`, which the Reactions page also sends when it opens). Back from a row re-reads the list in place
+  with that row gone, so members work down it. Mentions are read with `activity_read ids=` —
+  NEVER empty ids, which clears the whole bell; a DM by a one-message `dm_thread`. The server read
+  state is shared (web/Android) and only moves forward, so a swipe / context-menu "Mark read" is
+  HELD in `NewForYouStore` (hidden, undoable) and sent as `new_for_you_read items=<mid>:<latest_at>`
+  when the page goes away (home or into a topic), before refresh / Mark all read, or on background. Undo: `UndoResponder`
+  is an invisible first responder owning the store's `UndoManager` — iOS shake-to-undo needs a
+  first responder, and on Mac nothing answers Edit ▸ Undo's `undo:` otherwise. The count is
+  fetched (`limit=1`) on home appear / refresh / leaving New, never on a timer (~1 s per call).
+  The avatar menu's Mark everything also marks New through a fresh `snapshot`.
 - **Share a link to a DM (v1.27)**: target `DcampShare` (`ShareExtension/`, iOS/iPad only —
   `platformFilter: iOS`, not in the Mac build) puts "dcamp" in Safari/Brave share sheets. It has
   no UI or login: it opens `dcamp-share://dm?url=…&title=…` (scheme in `Resources/Info.plist`)

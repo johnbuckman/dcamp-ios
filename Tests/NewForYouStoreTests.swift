@@ -1,0 +1,449 @@
+import XCTest
+@testable import dcamp
+
+/// NewForYouStore against the offline fixture server (forward-only read positions,
+/// "<latest_at>,<mid>" cursor), reached through a URLProtocol so the real DcampAPI
+/// encoding and envelope checks run.
+@MainActor
+final class NewForYouStoreTests: XCTestCase {
+    private func store(_ mode: String = "populated", latency: Duration = .zero) -> (NewForYouStore, NewForYouFixtureServer) {
+        let server = NewForYouFixtureServer(mode: mode, latency: latency)
+        FixtureProtocol.server = server
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [FixtureProtocol.self]
+        return (NewForYouStore(api: DcampAPI(session: URLSession(configuration: cfg))), server)
+    }
+
+    // MARK: 4.1 loading, paging, count
+
+    func testFirstPageAndCount() async {
+        let (s, _) = store()
+        await s.load()
+        XCTAssertNil(s.loadError)
+        XCTAssertEqual(s.rows.count, NewForYouStore.pageSize)
+        XCTAssertEqual(s.rows.first?.mid, 101, "newest unread first")
+        XCTAssertEqual(s.count, 39)
+        XCTAssertNotNil(s.snapshot)
+        XCTAssertTrue(s.canLoadMore)
+    }
+
+    func testPagingAcrossASameSecondTieNeitherDropsNorRepeats() async {
+        let (s, _) = store()
+        await s.load()
+        await s.loadMore()
+        XCTAssertEqual(s.rows.count, 36)
+        XCTAssertEqual(Set(s.rows.map(\.mid)).count, 36, "no repeats")
+        // 328 ends page 1 and 327 (same second, lower id) starts page 2.
+        XCTAssertEqual(s.rows[NewForYouStore.pageSize - 1].mid, 328)
+        XCTAssertEqual(s.rows[NewForYouStore.pageSize].mid, 327, "the tied topic after the cursor still arrives")
+        XCTAssertFalse(s.canLoadMore)
+    }
+
+    func testCountFromAOneRowPage() async {
+        let (s, _) = store()
+        await s.refreshCount()
+        XCTAssertEqual(s.count, 39)
+        XCTAssertTrue(s.rows.isEmpty, "the count call doesn't fill the list")
+    }
+
+    func testLoadErrorIsNotCaughtUp() async {
+        let (s, _) = store("error")
+        await s.load()
+        XCTAssertNotNil(s.loadError)
+        XCTAssertFalse(s.loaded)
+        XCTAssertTrue(s.visibleRows.isEmpty)
+    }
+
+    func testCountKeepsLastValueWhenItFails() async {
+        let (s, _) = store()
+        await s.refreshCount()
+        FixtureProtocol.server = NewForYouFixtureServer(mode: "error", latency: .zero)
+        await s.refreshCount()
+        XCTAssertEqual(s.count, 39)
+    }
+
+    func testEmpty() async {
+        let (s, _) = store("empty")
+        await s.load()
+        XCTAssertTrue(s.loaded)
+        XCTAssertNil(s.loadError)
+        XCTAssertTrue(s.visibleRows.isEmpty)
+        XCTAssertEqual(s.count, 0)
+    }
+
+    // MARK: 4.2 held marks, undo, flush
+
+    func testMarkHidesAndUndoBringsBackWithoutSending() async {
+        let (s, server) = store()
+        await s.load()
+        let first = s.rows[0], second = s.rows[1]
+        s.mark(first)
+        s.mark(second)
+        XCTAssertFalse(s.visibleRows.contains(first))
+        XCTAssertEqual(s.count, 37)
+        XCTAssertEqual(s.undoManager.undoActionName, "Mark Read")
+
+        s.undoManager.undo()
+        XCTAssertTrue(s.visibleRows.contains(second), "one undo restores only the latest mark")
+        XCTAssertFalse(s.visibleRows.contains(first))
+        s.undoManager.undo()
+        XCTAssertEqual(s.visibleRows.first, first, "back in its place")
+        XCTAssertEqual(s.count, 39)
+        await s.leave()
+        let sent = await server.lastRead
+        XCTAssertNil(sent, "undone marks never reach the server")
+    }
+
+    func testFlushSendsOneBatchAndEndsUndo() async {
+        let (s, server) = store()
+        await s.load()
+        let picked = Array(s.rows.prefix(3))
+        picked.forEach { s.mark($0) }
+        await s.leave()
+        let sent = await server.lastRead
+        XCTAssertEqual(sent?["items"], picked.map { "\($0.mid):\($0.latestAt)" }.joined(separator: ","))
+        XCTAssertFalse(s.undoManager.canUndo)
+        XCTAssertEqual(s.count, 36)
+        await s.load()
+        XCTAssertFalse(s.rows.contains { r in picked.contains { $0.mid == r.mid } }, "gone on the server")
+    }
+
+    func testFailedFlushReportsAndRowsReturn() async {
+        let (s, _) = store()
+        await s.load()
+        let row = s.rows[0]
+        s.mark(row)
+        FixtureProtocol.server = NewForYouFixtureServer(mode: "read-error", latency: .zero)
+        await s.flush()
+        XCTAssertNotNil(s.actionError)
+        XCTAssertTrue(s.visibleRows.contains(row), "still unread, so it shows again")
+        XCTAssertFalse(s.undoManager.canUndo)
+    }
+
+    func testReplyAfterTheShownRowStaysUnread() async {
+        let (s, _) = store("late")
+        await s.load()
+        s.mark(s.rows.first { $0.mid == 101 }!)
+        await s.flush()
+        await s.load()
+        let again = s.rows.first { $0.mid == 101 }
+        XCTAssertEqual(again?.unreadCount, 1, "only the reply posted after the shown latest_at")
+    }
+
+    func testMarkAllIsBoundedBySnapshot() async {
+        let (s, server) = store("late")
+        await s.load()
+        let snap = s.snapshot
+        await s.markAll()
+        XCTAssertNil(s.actionError)
+        XCTAssertTrue(s.visibleRows.isEmpty)
+        let sent = await server.lastRead
+        XCTAssertEqual(sent?["through"], snap.map(String.init))
+        await s.load()
+        XCTAssertEqual(s.rows.map(\.mid), [101], "the reply after the snapshot survives")
+    }
+
+    func testMarkEverything() async throws {
+        let (s, server) = store()
+        await s.refreshCount()
+        try await s.markEverything()
+        XCTAssertEqual(s.count, 2, "the chat mention and the DM wait for the menu's mark_read")
+        _ = try await server.data("mark_read", ["scope": "all"])
+        await s.refreshCount()
+        XCTAssertEqual(s.count, 0)
+        let sent = await server.lastRead
+        XCTAssertEqual(sent?["all"], "1")
+    }
+
+    func testMarkEverythingThrowsOnFailure() async {
+        let (s, _) = store("read-error")
+        await s.refreshCount()
+        do {
+            try await s.markEverything()
+            XCTFail("the avatar menu must be able to report the New step failing")
+        } catch {}
+        XCTAssertEqual(s.count, 39)
+    }
+
+    // MARK: Audit fixes
+
+    func testRowsStayHiddenWhileTheirMarkIsSent() async throws {
+        let (s, _) = store(latency: .milliseconds(300))
+        await s.load()
+        let row = s.rows[0]
+        s.mark(row)
+        let sending = Task { await s.flush() }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(s.visibleRows.contains(row), "no flash back while it's being sent")
+        XCTAssertEqual(s.count, 38)
+        s.mark(row)                                   // a second swipe can't double-count it
+        await sending.value
+        XCTAssertFalse(s.visibleRows.contains(row))
+        XCTAssertEqual(s.count, 38)
+    }
+
+    func testNotCaughtUpWhileAPageIsLeft() async {
+        let (s, _) = store()
+        await s.load()
+        s.rows.forEach { s.mark($0) }
+        XCTAssertTrue(s.visibleRows.isEmpty)
+        XCTAssertTrue(s.canLoadMore)
+        XCTAssertFalse(s.isCaughtUp, "six topics are still on page 2")
+        await s.loadMore()
+        XCTAssertEqual(s.visibleRows.count, 6)
+    }
+
+    func testALoadMoreAnsweringAfterMarkAllIsDropped() async throws {
+        let (s, _) = store(latency: .milliseconds(200))
+        await s.load()
+        let more = Task { await s.loadMore() }
+        try await Task.sleep(for: .milliseconds(20))
+        await s.markAll()
+        await more.value
+        XCTAssertTrue(s.rows.isEmpty, "the old page 2 must not come back")
+        XCTAssertFalse(s.canLoadMore)
+        XCTAssertTrue(s.isCaughtUp)
+    }
+
+    func testMarkEverythingReportsAFailedFlush() async {
+        let (s, _) = store()
+        await s.load()
+        s.mark(s.rows[0])
+        FixtureProtocol.server = NewForYouFixtureServer(mode: "read-error", latency: .zero)
+        do {
+            try await s.markEverything()
+            XCTFail("a held mark that fails to send must be reported")
+        } catch {
+            XCTAssertEqual((error as? DcampAPI.APIError)?.code, "flush")
+        }
+        XCTAssertNil(s.actionError, "reported by the caller, not again on the next open")
+    }
+
+    func testAnOpenedTopicStaysGoneOnTheWayBack() async {
+        let (s, server) = store()
+        await s.load()
+        let row = s.rows[0]
+        s.noteOpened(.topic(row, mentions: []))
+        XCTAssertFalse(s.visibleRows.contains(row))
+        XCTAssertEqual(s.count, 38)
+        // Back before the server has caught up: still hidden, still counted out once.
+        await s.refreshInPlace()
+        XCTAssertFalse(s.visibleRows.contains(row))
+        XCTAssertEqual(s.count, 38)
+        // The server has marked it read.
+        await server.opened(row.mid)
+        await s.refreshInPlace()
+        XCTAssertFalse(s.rows.contains { $0.mid == row.mid })
+        XCTAssertEqual(s.count, 38)
+        XCTAssertEqual(s.visibleRows.count, 30, "re-read: the next topic moves up into the 30")
+    }
+
+    /// Opened from New, then Home without passing back through New: the pill refreshes
+    /// from the server, which already leaves the topic out. It must not drop twice.
+    func testAnOpenedTopicIsCountedOutOnceFromHome() async {
+        let (s, server) = store()
+        await s.load()
+        let row = s.rows[0]
+        s.noteOpened(.topic(row, mentions: []))
+        await s.refreshCount()   // the server hasn't caught up yet
+        XCTAssertEqual(s.count, 38)
+        await server.opened(row.mid)
+        await s.refreshCount()
+        XCTAssertEqual(s.count, 38, "the server's total already leaves it out")
+        XCTAssertFalse(s.rows.contains { $0.mid == row.mid })
+    }
+
+    /// A row tapped before topics arrive pushes a screen, which cancels the first load:
+    /// that is not an error, and the page loads in full when it comes back.
+    func testACancelledFirstLoadIsNotAnError() async {
+        let (s, _) = store(latency: .milliseconds(500))
+        let first = Task { await s.load() }
+        try? await Task.sleep(for: .milliseconds(150))
+        first.cancel()
+        await first.value
+        XCTAssertNil(s.loadError, "no 'cancelled' banner")
+        XCTAssertFalse(s.loaded, "so Back loads in full, not in place")
+        await s.load()
+        XCTAssertTrue(s.loaded)
+        XCTAssertEqual(s.rows.count, 30)
+    }
+
+    func testRefreshInPlaceKeepsLoadedPages() async {
+        let (s, _) = store()
+        await s.load()
+        await s.loadMore()
+        XCTAssertEqual(s.rows.count, 36)
+        await s.refreshInPlace()
+        XCTAssertEqual(s.rows.count, 36, "the reader's place isn't cut back to page 1")
+        XCTAssertFalse(s.canLoadMore)
+    }
+
+    // MARK: Mentions and DMs
+
+    // MARK: Reactions
+
+    /// The bell's reaction roundup is one row and one in the pill. Marking it read
+    /// clears only the roundup (boosts=1), never the whole bell.
+    func testReactionsRowMarksReadWithBoostsOnly() async {
+        let (s, server) = store()
+        await s.load()
+        guard let r = s.visibleEntries.first(where: { $0.id == "r" }) else { return XCTFail("no reactions row") }
+        s.mark(r)
+        XCTAssertEqual(s.count, 38)
+        await s.flush()
+        let cleared = await server.reactionsCleared
+        XCTAssertEqual(cleared, 1)
+        let lastIDs = await server.lastActivityRead
+        XCTAssertNil(lastIDs, "no plain activity_read: that would clear the whole bell")
+        XCTAssertNil(s.reactions)
+        await s.refreshCount()
+        XCTAssertEqual(s.count, 38, "stays read on the server")
+        XCTAssertEqual(s.mentions.map(\.ids), ["9002", "9001"], "the mentions are still unread")
+    }
+
+    func testMarkAllAndMarkEverythingClearReactions() async {
+        let (s, server) = store()
+        await s.load()
+        await s.markAll()
+        var cleared = await server.reactionsCleared
+        XCTAssertEqual(cleared, 1)
+        XCTAssertNil(s.reactions)
+
+        let (s2, server2) = store()
+        await s2.load()
+        try? await s2.markEverything()
+        cleared = await server2.reactionsCleared
+        XCTAssertEqual(cleared, 1, "cleared even if mark_read leaves the roundup")
+        XCTAssertNil(s2.reactions)
+    }
+
+    func testMentionsAndDMsMergeByTime() async {
+        let (s, _) = store()
+        await s.load()
+        let ids = s.visibleEntries.prefix(5).map(\.id)
+        XCTAssertEqual(ids, ["t101", "r", "m9002", "d8", "t100"], "newest first, across kinds")
+        guard case .topic(_, let ms) = s.visibleEntries[4] else { return XCTFail() }
+        XCTAssertEqual(ms.map(\.ids), ["9001"], "the mention in topic 100 marks its row")
+        XCTAssertFalse(s.visibleEntries.contains { $0.id == "m9001" }, "not a second row")
+        XCTAssertFalse(s.visibleEntries.contains { $0.id == "m9003" || $0.id == "m9004" },
+                       "a reply and a read mention are left out")
+        XCTAssertEqual(s.count, 39, "36 topics + the chat mention + the DM + reactions")
+    }
+
+    func testPillCountFoldsMentionsBeforeThePageLoads() async {
+        let (s, _) = store()
+        await s.refreshCount()
+        XCTAssertEqual(s.count, 39, "topic 100's mention isn't counted twice")
+    }
+
+    func testMarkingAMentionAndADMSendsThemAndUndoSendsNothing() async {
+        let (s, server) = store()
+        await s.load()
+        let chat = s.visibleEntries.first { $0.id == "m9002" }!
+        let dm = s.visibleEntries.first { $0.id == "d8" }!
+        s.mark(chat)
+        s.mark(dm)
+        XCTAssertEqual(s.count, 37)
+        s.undoManager.undo()                          // the DM comes back, unsent
+        XCTAssertTrue(s.visibleEntries.contains { $0.id == "d8" })
+        await s.flush()
+        let sent = await server.lastActivityRead
+        XCTAssertEqual(sent, "9002")
+        await s.refreshInPlace()
+        XCTAssertFalse(s.visibleEntries.contains { $0.id == "m9002" })
+        XCTAssertTrue(s.visibleEntries.contains { $0.id == "d8" }, "undone, so still unread")
+        XCTAssertEqual(s.count, 38)
+    }
+
+    func testMarkingATopicClearsItsMentionToo() async {
+        let (s, server) = store()
+        await s.load()
+        s.mark(s.rows.first { $0.mid == 100 }!)
+        await s.flush()
+        let sent = await server.lastActivityRead
+        XCTAssertEqual(sent, "9001")
+        await s.refreshCount()
+        XCTAssertEqual(s.count, 38)
+    }
+
+    func testOpeningADMHidesItOnTheWayBack() async {
+        let (s, server) = store()
+        await s.load()
+        let dm = s.visibleEntries.first { $0.id == "d8" }!
+        s.noteOpened(dm)
+        XCTAssertEqual(s.count, 38)
+        await server.dmOpened(8)                      // the DM screen read it
+        await s.refreshInPlace()
+        XCTAssertFalse(s.visibleEntries.contains { $0.id == "d8" })
+        XCTAssertEqual(s.count, 38)
+    }
+
+    func testMarkAllClearsMentionsAndDMs() async {
+        let (s, _) = store()
+        await s.load()
+        await s.markAll()
+        XCTAssertNil(s.actionError)
+        await s.refreshCount()
+        XCTAssertEqual(s.count, 0)
+    }
+
+    func testOlderMentionsWaitForLoadMore() async {
+        let (s, _) = store()
+        await s.load()
+        // Every extra here is newer than page 1's last topic, so all show now; the
+        // floor keeps anything older than it back.
+        let last = s.rows.last!.latestAt
+        XCTAssertTrue(s.visibleEntries.allSatisfy { $0.time >= last })
+    }
+
+    func testOpeningATopicMarksItRead() async {
+        let (s, server) = store()
+        await server.opened(300)
+        await s.load()
+        XCTAssertFalse(s.rows.contains { $0.mid == 300 })
+    }
+}
+
+/// Hands each request's form to `server` (a fresh fixture per test).
+final class FixtureProtocol: URLProtocol {
+    nonisolated(unsafe) static var server = NewForYouFixtureServer(mode: "populated", latency: .zero)
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let form = Self.form(from: request)
+        let server = Self.server
+        let url = request.url!
+        Task {
+            let body: Data
+            do { body = try await server.data(form["action"] ?? "", form) }
+            catch { body = Data(#"{"ok":false,"error":"fixture failure"}"#.utf8) }
+            let http = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: http, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: body)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+    override func stopLoading() {}
+
+    private static func form(from request: URLRequest) -> [String: String] {
+        var body = request.httpBody ?? Data()
+        if body.isEmpty, let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buf = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let n = stream.read(&buf, maxLength: buf.count)
+                if n <= 0 { break }
+                body.append(buf, count: n)
+            }
+        }
+        var out: [String: String] = [:]
+        for pair in String(decoding: body, as: UTF8.self).split(separator: "&") {
+            let kv = pair.split(separator: "=", maxSplits: 1).map { String($0).removingPercentEncoding ?? String($0) }
+            out[kv[0]] = kv.count > 1 ? kv[1] : ""
+        }
+        return out
+    }
+}

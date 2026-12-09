@@ -80,6 +80,20 @@ actor BookmarkFixtureServer {
             items.removeAll { $0.messageId == mid && $0.commentId == cid }
             if on == "1" { items.insert(BookmarkFixture.item(messageID: mid, commentID: cid), at: 0) }
             return Data(#"{"ok":true}"#.utf8)
+        case "new_for_you", "new_for_you_read":
+            return try await NewForYouFixtureServer.shared.data(action, params)
+        // (One `where` for all four: on a multi-pattern case it would bind only the last.)
+        case let a where ["mark_read", "activity_feed", "activity_read", "dm_conversations"].contains(a)
+                         && NewForYouFixtureServer.isOn:
+            // New merges mentions and DMs, so the bell and the DM list's unread counts
+            // keep state in the New fixture. Only for New's tests (DCAMP_NEW_TEST): other
+            // tests rely on the plain fixture leaving activity_feed unanswered.
+            return try await NewForYouFixtureServer.shared.data(action, params)
+        case "activity_read":
+            return Data(#"{"ok":true}"#.utf8)
+        case "dm_conversations":
+            // A 1:1 whose last message has a translation, and a group of four.
+            return Data(##"{"ok":true,"has_more":0,"conversations":[{"id":7,"last_at":1790006000,"last":"<p>Bonjour à tous</p>","last_tr":"Hello everyone","last_id":100,"unread":0,"members":[{"id":-6,"name":"Other member","initials":"OM","avatar_color":"#2563eb"}]},{"id":8,"last_at":1790005000,"last":"<p>Group plans</p>","last_tr":"","last_id":90,"unread":2,"members":[{"id":-6,"name":"Other member","initials":"OM","avatar_color":"#2563eb"},{"id":-7,"name":"Third person","initials":"TP","avatar_color":"#b45309"},{"id":-8,"name":"Fourth person","initials":"FP","avatar_color":"#0f9c7c"},{"id":-9,"name":"Fifth person","initials":"FI","avatar_color":"#7c3aed"}]}]}"##.utf8)
         case "message":
             messageCalls += 1
             if BookmarkFixture.mode == "thread-load-error", messageCalls == 1 { throw failure() }
@@ -88,6 +102,7 @@ actor BookmarkFixtureServer {
                 throw DcampAPI.APIError(message: "Please log in to continue.", code: nil)
             }
             let mid = Int(params["id"] ?? "") ?? 100
+            await NewForYouFixtureServer.shared.opened(mid)
             // Topic 102 is a long one (DCAMP_BOOKMARKS_SCREEN=big): 400 replies of a few
             // formatted paragraphs, a photo in every 8th, for checking scroll cost.
             let count = mid == 101 ? 60 : mid == 102 ? 400 : 40
@@ -146,6 +161,7 @@ actor BookmarkFixtureServer {
             let asOf = Int(Date().timeIntervalSince1970) - 3 * 3600
             return Data(#"{"ok":true,"cached":true,"days":2,"as_of":\#(asOf),"summary":"<p>Fixture summary of the last two days.</p>"}"#.utf8)
         case "dm_thread" where Int(params["id"] ?? "") ?? 0 >= 21:
+            await NewForYouFixtureServer.shared.dmOpened(Int(params["id"] ?? "") ?? 0)
             let convo = Int(params["id"] ?? "") ?? 21
             let msg = DMMessage(id: 1, body: "<p>Hello there</p>", createdAt: 1_790_000_000, mine: 0,
                                 sender: dmMembers[convo]?.last)
@@ -182,8 +198,6 @@ actor BookmarkFixtureServer {
             // Two of your posts got reactions: one with a new one since the roundup.
             let now = Int(Date().timeIntervalSince1970)
             return Data(##"{"ok":true,"groups":[{"type":"message","subject":"Bookmark fixture post","snippet":"A post for testing the bookmark menu.","route":"#/message/100","count":2,"new":1,"last_at":\##(now - 3600),"reactors":[{"person":{"id":-6,"name":"Other member"},"content":"&#x1F44D;","new":1,"created_at":\##(now - 3600)},{"person":{"id":-7,"name":"Third member"},"content":"Great tip","new":0,"created_at":\##(now - 86400)}]},{"type":"comment","subject":"Grinder settings","route":"#/message/100?c=12","count":1,"new":0,"last_at":\##(now - 172800),"reactors":[{"person":{"id":-6,"name":"Other member"},"content":"fa:star","new":0}]}]}"##.utf8)
-        case "activity_read":
-            return Data(#"{"ok":true}"#.utf8)
         case "activity_feed" where BookmarkFixture.mode.hasPrefix("activity"):
             // activity: one unread mention + read history; activity-caught-up: read history only.
             // Some numbers come as strings and one row is malformed, as a lenient decode must allow.
@@ -195,6 +209,7 @@ actor BookmarkFixtureServer {
             // One DM hit, in the server's real shape: type "ping", linked to its message.
             return Data(##"{"ok":true,"results":[{"type":"ping","id":5,"title":"Other member","snippet":"DM 5: conversation history.","link":"#/pings/7?m=5","created_at":1790000300,"score":1}],"people":[],"forums":[],"experts":[]}"##.utf8)
         case "dm_thread":
+            await NewForYouFixtureServer.shared.dmOpened(Int(params["id"] ?? "") ?? 0)
             // A 100-message conversation, paged like the server: the newest `limit`,
             // or with bca/bid the `limit` before that message (DM history paging).
             let all = (1...100).map { i in
@@ -211,9 +226,6 @@ actor BookmarkFixtureServer {
             return try encoder.encode(DMThread(ok: true, id: 7, members: [BookmarkFixture.author, Person(id: -6, name: "Other member")],
                                                messages: page, hasMore: older.count > page.count ? 1 : 0, maxId: 100,
                                                bcSynced: LooseBool(true)))
-        case "dm_conversations":
-            // A 1:1 whose last message has a translation, and a group of four.
-            return Data(##"{"ok":true,"has_more":0,"conversations":[{"id":7,"last_at":1790006000,"last":"<p>Bonjour à tous</p>","last_tr":"Hello everyone","last_id":100,"unread":0,"members":[{"id":-6,"name":"Other member","initials":"OM","avatar_color":"#2563eb"}]},{"id":8,"last_at":1790005000,"last":"<p>Group plans</p>","last_tr":"","last_id":90,"unread":2,"members":[{"id":-6,"name":"Other member","initials":"OM","avatar_color":"#2563eb"},{"id":-7,"name":"Third person","initials":"TP","avatar_color":"#b45309"},{"id":-8,"name":"Fourth person","initials":"FP","avatar_color":"#0f9c7c"},{"id":-9,"name":"Fifth person","initials":"FI","avatar_color":"#7c3aed"}]}]}"##.utf8)
         case "chat":
             // Two lines by one author (grouped), another author, then a bot reply that
             // is still being written for the first few polls.

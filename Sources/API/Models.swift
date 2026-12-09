@@ -761,7 +761,7 @@ struct ChatResponse: Codable {
 
 // MARK: - Direct messages
 
-struct DMConversation: Codable, Identifiable {
+struct DMConversation: Codable, Identifiable, Hashable {
     let id: Int
     var lastAt: Int?
     var last: String?
@@ -804,7 +804,7 @@ struct DMThread: Codable {
 }
 
 /// A server flag that may come as a Bool, a number or a string ("1"/"true").
-struct LooseBool: Codable, Equatable {
+struct LooseBool: Codable, Hashable {
     var on: Bool
     init(_ on: Bool) { self.on = on }
     init(from decoder: Decoder) throws {
@@ -995,4 +995,83 @@ struct MemberCocktail: Decodable, Identifiable {
 struct Lenient<T: Decodable>: Decodable {
     var value: T?
     init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+}
+
+// MARK: - New for you (`new_for_you`)
+
+/// One `new_for_you` row: a topic with posts the viewer hasn't read, from the server's
+/// shared read state (johnbuckman/dcamp-ios#11). `latest_at` is the newest unread post;
+/// a row is marked read only up to it, so later replies stay unread.
+struct NewForYouItem: Codable, Identifiable, Hashable {
+    let mid: Int
+    var subject: String?
+    var slug: String?
+    var projectId: Int?
+    var forum: String?
+    /// Unread posts: replies from others since the last visit, or 1 + replies for a
+    /// topic never opened.
+    var unread: Int?
+    var isNewTopic: LooseBool?
+    let latestAt: Int
+    /// The first unread reply; nil for a topic never opened (start at the top).
+    var firstUnreadCid: Int?
+    var latestAuthor: Person?
+    var preview: String?
+
+    var id: Int { mid }
+    var isNew: Bool { isNewTopic?.on ?? false }
+    var unreadCount: Int { unread ?? 0 }
+    /// Where tapping the row goes: the first unread reply, or the top of a new topic.
+    var destination: Dest { firstUnreadCid.map { .comment(mid, $0) } ?? .thread(mid) }
+}
+
+/// A `new_for_you` page. The totals cover the whole list, not just this page.
+/// `snapshot` bounds a whole-list mark read; `next_cursor` ("<latest_at>,<mid>") is
+/// null on the last page.
+/// One row of the New page: a topic (with any unread mentions of you in it), an unread
+/// mention outside New's topics (the Chat Room, or a forum New doesn't cover), or a
+/// DM conversation with unread messages.
+enum NewForYouEntry: Identifiable, Hashable {
+    case topic(NewForYouItem, mentions: [ActivityItem])
+    case mention(ActivityItem)
+    case dm(DMConversation)
+    /// The bell's reaction roundup (`boostsum`): new reactions on your posts. Opens the
+    /// Reactions page; read with `activity_read boosts=1`.
+    case reactions(ActivityItem)
+
+    var id: String {
+        switch self {
+        case .topic(let t, _): "t\(t.mid)"
+        case .mention(let m): "m\(m.id)"
+        case .dm(let d): "d\(d.id)"
+        case .reactions: "r"
+        }
+    }
+
+    /// The newest unread post's time: the list's order.
+    var time: Int {
+        switch self {
+        case .topic(let t, _): t.latestAt
+        case .mention(let m): m.createdAt ?? 0
+        case .dm(let d): d.lastAt ?? 0
+        case .reactions(let r): r.createdAt ?? 0
+        }
+    }
+
+    /// The bell notification ids this row clears.
+    var mentionIDs: [String] {
+        switch self {
+        case .topic(_, let ms): ms.compactMap(\.ids).filter { !$0.isEmpty }
+        case .mention(let m): [m.ids].compactMap { $0 }.filter { !$0.isEmpty }
+        case .dm, .reactions: []
+        }
+    }
+}
+
+struct NewForYouPage: Codable {
+    var items: [NewForYouItem] = []
+    var totalTopics: Int?
+    var totalUnread: Int?
+    var snapshot: Int?
+    var nextCursor: String?
 }

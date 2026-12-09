@@ -73,6 +73,11 @@ struct ForumsHomeView: View {
     /// "Recent activity" button beside the summary bar (dcamp.js mountRecentActivity).
     var activityUnread = 0
     var openActivity: () -> Void = {}
+    /// Topics with unread posts (`new_for_you` total_topics), how to open the New
+    /// window, and how to re-read the count (on appear, so also on return from a topic).
+    var newCount = 0
+    var openNew: () -> Void = {}
+    var refreshNew: () async -> Void = {}
     @State private var showEmailSummaries = false
     @Environment(SessionStore.self) private var session
     @Environment(UIStrings.self) private var uiStrings
@@ -83,6 +88,7 @@ struct ForumsHomeView: View {
     @State private var dragging: String?
     @State private var showHidden = false
     @State private var confirmReset = false
+    @Environment(\.horizontalSizeClass) private var hSize
 
     // Matches the web forums grid: repeat(auto-fill, minmax(240px, 1fr)).
     private let cols = [GridItem(.adaptive(minimum: 240), spacing: 14)]
@@ -114,7 +120,9 @@ struct ForumsHomeView: View {
                     }
                 }
 
-                SummarizeBar(kind: .home) {
+                // On a phone the New pill sits beside the window picker, where it always
+                // fits; after Recent activity the line was full, so a count made it wrap.
+                SummarizeBar(kind: .home, besideWindow: hSize == .compact ? AnyView(newPill) : nil) {
                     Button(action: openActivity) {
                         HStack(spacing: 6) {
                             Image(systemName: "clock.arrow.circlepath")
@@ -128,6 +136,7 @@ struct ForumsHomeView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("recent-activity")
+                    if hSize != .compact { newPill }
                     Button { showEmailSummaries = true } label: {
                         Text(T("Email summaries") + " →").dcFont(size: 14).foregroundStyle(Color.dcMuted)
                             .padding(.vertical, 7)   // the row aligns tops: match the pills' height
@@ -181,7 +190,13 @@ struct ForumsHomeView: View {
             #endif
             dmUnread = await api.dmUnread(); await loadChatStat()
         }
-        .refreshable { dmUnread = await api.dmUnread(); await loadChatStat(); await session.refresh() }
+        .onAppear {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["DCAMP_SHOT_SCREEN"] == "textsize" || ThreadReadingFixture.mode != nil { return }
+            #endif
+            Task { await refreshNew() }
+        }
+        .refreshable { dmUnread = await api.dmUnread(); await loadChatStat(); await session.refresh(); await refreshNew() }
         .onReceive(NotificationCenter.default.publisher(for: .dcampMarkedAllRead)) { _ in
             Task { dmUnread = await api.dmUnread() }
         }
@@ -192,6 +207,26 @@ struct ForumsHomeView: View {
             }
         }
         .onDisappear { editing = false }
+    }
+
+    /// Same pill as Recent activity, its red count first (#11).
+    private var newPill: some View {
+        Button(action: openNew) {
+            HStack(spacing: 6) {
+                if newCount > 0 { UnreadPip(count: newCount, color: .red, fontSize: 11) }
+                Text(T("New"))
+            }
+            .fixedSize()
+            .dcFont(size: 14, weight: .semibold).foregroundStyle(Color.dcInk)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Color.dcPanel, in: Capsule())
+            .overlay(Capsule().stroke(Color.dcLineStrong, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(newCount > 0 ? "\(T("New")), \(newCount)" : T("New"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("new-for-you")
     }
 
     /// One section's cards. `section` = the section's default key order (drag
@@ -361,7 +396,10 @@ struct UnreadPip: View {
     var onOpen: (() -> Void)? = nil
 
     private var pip: some View {
+        // Never truncate a count: on the Mac (drawn at 77%) a sub-point rounding of the
+        // width it measured turned "236" into "2…".
         Text("\(count)").dcFont(size: fontSize, weight: .bold).foregroundStyle(.white)
+            .lineLimit(1).fixedSize()
             .padding(.horizontal, 6).padding(.vertical, 1)
             .background(color, in: Capsule())
     }

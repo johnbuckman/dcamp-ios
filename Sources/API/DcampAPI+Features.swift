@@ -297,4 +297,53 @@ extension DcampAPI {
             offset += page.conversations.count
         }
     }
+
+    // MARK: - New for you
+
+    /// Mark these bell notifications read (`activity_read`), throwing on failure. Never
+    /// called with no ids: an empty `ids` marks the WHOLE bell read.
+    func activityReadIDs(_ ids: [String]) async throws {
+        let csv = ids.filter { !$0.isEmpty }.joined(separator: ",")
+        guard !csv.isEmpty else { return }
+        _ = try await rawData("activity_read", ["ids": csv])
+    }
+
+    /// Clear the bell's reaction roundup (`activity_read boosts=1`, as the web's bell and
+    /// Reactions page do), throwing on failure. `boosts` keeps it to the roundup.
+    func activityReadReactions() async throws {
+        _ = try await rawData("activity_read", ["ids": "", "boosts": "1"])
+    }
+
+    /// Mark one DM conversation read without showing it: a one-message read moves its
+    /// read marker, as `markAllDMsRead` does on servers without `mark_read`.
+    func dmMarkRead(convoID: Int) async throws {
+        _ = try await dmThread(convoID: convoID, limit: 1)
+    }
+
+    /// Topics with unread posts, newest unread first. Read-only on the server: it never
+    /// records a visit or marks anything read.
+    func newForYou(limit: Int = 50, before: String? = nil) async throws -> NewForYouPage {
+        var p = ["limit": String(limit)]
+        if let before { p["before"] = before }
+        return try await call("new_for_you", p)
+    }
+
+    /// Mark these rows read, each only up to the `latest_at` it showed.
+    func newForYouRead(_ items: [NewForYouItem]) async throws {
+        guard !items.isEmpty else { return }
+        _ = try await rawData("new_for_you_read", Self.newForYouReadParams(items))
+    }
+
+    /// Mark the whole list read up to a page's `snapshot`; later posts stay unread.
+    func newForYouReadAll(through snapshot: Int) async throws {
+        _ = try await rawData("new_for_you_read", Self.newForYouReadAllParams(through: snapshot))
+    }
+
+    static func newForYouReadParams(_ items: [NewForYouItem]) -> [String: String] {
+        ["items": items.map { "\($0.mid):\($0.latestAt)" }.joined(separator: ",")]
+    }
+
+    static func newForYouReadAllParams(through snapshot: Int) -> [String: String] {
+        ["all": "1", "through": String(snapshot)]
+    }
 }
