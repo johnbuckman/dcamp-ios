@@ -4,7 +4,8 @@ import XCTest
 @testable import dcamp
 
 /// Headings scale on Apple's heading curves, not the body curve: at the accessibility sizes a
-/// 22pt heading scaled like body text (about 3x) broke mid-word ("Reaction/s", "Dire/ct").
+/// 22pt heading scaled like body text (about 3x) broke mid-word ("Reaction/s"; with the title
+/// and its actions sharing one row, also "Dire/ct").
 final class HeadingScaleTests: XCTestCase {
     func testHeadingSizesUseHeadingCurves() {
         XCTAssertEqual(dcTextStyle(forSize: 32), .largeTitle)
@@ -13,6 +14,11 @@ final class HeadingScaleTests: XCTestCase {
         XCTAssertEqual(dcTextStyle(forSize: 19), .title3)
         XCTAssertEqual(dcTextStyle(forSize: 17), .body)
         XCTAssertEqual(dcTextStyle(forSize: 14), .body)
+        // Boundaries: the 18pt wordmark stays on body; 20/21 and 27/28 switch curves.
+        XCTAssertEqual(dcTextStyle(forSize: 18), .body)
+        XCTAssertEqual(dcTextStyle(forSize: 20), .title3)
+        XCTAssertEqual(dcTextStyle(forSize: 21), .title)
+        XCTAssertEqual(dcTextStyle(forSize: 27), .title)
     }
 
     /// The point of it: at the largest size a 22pt heading grows far less than body text.

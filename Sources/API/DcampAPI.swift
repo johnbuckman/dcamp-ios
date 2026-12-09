@@ -154,11 +154,11 @@ actor DcampAPI {
     func reactionsFeed() async throws -> ReactionsFeed { try await call("reactions_feed") }
 
     /// Mark feed rows read. `ids` = the rows' notif ids (CSV); `boosts` clears the
-    /// reaction roundup. Both empty/false = mark EVERYTHING read.
-    func activityRead(ids: String = "", boosts: Bool = false) async {
+    /// reaction roundup. Both empty/false = mark EVERYTHING read. Throws on failure (network, HTTP or the server's error).
+    func activityRead(ids: String = "", boosts: Bool = false) async throws {
         var p = ["ids": ids]
         if boosts { p["boosts"] = "1" }
-        _ = try? await rawData("activity_read", p)
+        _ = try await rawData("activity_read", p)
     }
 
     func notifPrefsGet() async throws -> NotifPrefs {

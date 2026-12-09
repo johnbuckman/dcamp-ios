@@ -103,8 +103,7 @@ struct ReactionsView: View {
             groups = try await api.reactionsFeed().groups
             error = nil
             // Seen now: clear the reaction roundup in the bell (dcamp.js activity_read boosts=1).
-            await api.activityRead(ids: "", boosts: true)
-            onSeen()
+            if (try? await api.activityRead(ids: "", boosts: true)) != nil { onSeen() }
         } catch {
             if groups.isEmpty { self.error = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription }
         }

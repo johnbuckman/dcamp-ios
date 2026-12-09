@@ -19,7 +19,7 @@ struct MainView: View {
     @State private var path: [Dest] = []
     @State private var showAccount = false
     @State private var showNotifs = false
-    @State private var notifsShowAll = false   // opened from Recent activity (full feed); reset when it closes
+    @State private var notifsShowAll = false   // the notifications sheet shows the full feed (Recent activity, or the bell's See all activity); reset when it closes
     @State private var showBookmarks = false
     @State private var bookmarks = BookmarksStore()
     @State private var pendingBookmark: BookmarkItem?
@@ -68,7 +68,7 @@ struct MainView: View {
         // Settings is a full-screen page (like the web), not a small window overlay.
         .dcFullScreenCover(isPresented: $showAccount) { SettingsView().environment(session).environment(router) }
         .dcSheet(isPresented: $showNotifs, onDismiss: {
-            notifsShowAll = false   // the bell opens on unread; only Recent activity opens the full feed
+            notifsShowAll = false   // the bell button only sets showNotifs, so reset here: the next bell tap opens on unread
             // push AFTER the sheet is gone (pushing mid-dismiss is dropped — gotcha 7)
             if let r = pendingNotifRoute { pendingNotifRoute = nil; openRoute(r) }
         }) {
@@ -88,7 +88,8 @@ struct MainView: View {
             PersonCardView(personID: ref.id).environment(session).environment(router)
         }
         .dcSheet(isPresented: $showHelp) { HelpView() }
-        // A held mark that fails to send, on the New page or after leaving it.
+        // A New mark that fails to send (a held row, or a part of Mark all read), on the
+        // New page or after leaving it.
         .alert(T("Couldn't mark as read"), isPresented: Binding(get: { newStore.actionError != nil },
                                                              set: { if !$0 { newStore.actionError = nil } })) {
             Button(T("OK"), role: .cancel) {}
@@ -98,6 +99,13 @@ struct MainView: View {
         // Sheets that pushed screens ask for via `rootSheet` (Mac only; see RootSheet.swift).
         .sheet(item: rootPresenter.binding(fullScreen: false), onDismiss: { rootPresenter.didDismiss() }) { $0.content }
         .fullScreenCover(item: rootPresenter.binding(fullScreen: true), onDismiss: { rootPresenter.didDismiss() }) { $0.content }
+        .onAppear {
+            // A New or bell answer that says the sign-in is gone signs out, as other screens
+            // do. Set on appear, before the home screen's first count can answer.
+            let signOut: @MainActor () -> Void = { [session] in Task { await session.authLost() } }
+            newStore.onAuthLost = signOut
+            notifStore.onAuthLost = signOut
+        }
         .task { await startLive() }
         .onChange(of: router.threadID) { _, id in if let id { path.append(.thread(id)); router.threadID = nil } }
         .onChange(of: router.dmID) { _, id in if let id { path.append(.dm(id)); router.dmID = nil } }
@@ -273,7 +281,7 @@ struct MainView: View {
                 router.threadSiblings = [100, 101]
                 path = [.comment(100, 12)]
             }
-            else if screen != "home" && screen != "bell" && screen != "activity" && screen != "new-sidebar" { path = [.bookmarks] }
+            else if screen != "home" { path = [.bookmarks] }
             return
         }
         #endif
@@ -339,7 +347,10 @@ private struct DcampChrome: ViewModifier {
                     Task {
                         // New has its own read stamp (#11): mark it through a fresh snapshot.
                         var newFailed: String?
-                        do { try await newStore.markEverything() } catch { newFailed = error.localizedDescription }
+                        do { try await newStore.markEverything() } catch {
+                            if (error as? DcampAPI.APIError)?.isAuthLost == true { await session.authLost(); return }
+                            newFailed = error.localizedDescription
+                        }
                         await DcampAPI.shared.markEverythingRead(forumIDs: session.boards.map(\.id))
                         if let newFailed { markAllError = newFailed }
                         await newStore.refreshCount()            // its mentions and DMs went too

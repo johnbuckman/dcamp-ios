@@ -69,8 +69,8 @@ final class HomeLayoutStore {
 
 struct ForumsHomeView: View {
     @Binding var path: [Dest]
-    /// Topics with unread posts (`new_for_you` total_topics), how to open the New
-    /// window, and how to re-read the count (on appear, so also on return from a topic).
+    /// New's count (topics with unread posts, plus mentions outside them, unread DMs and
+    /// new reactions) and how to re-read it (on appear, so also on return from a topic).
     var newCount = 0
     var refreshNew: () async -> Void = {}
     /// The New list, expanded under its pill like the summary, and how to open a row.

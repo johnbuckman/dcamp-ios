@@ -10,6 +10,9 @@ enum BookmarkFixture {
     static var slowImages: Bool { ProcessInfo.processInfo.environment["DCAMP_SLOW_IMAGES"] != nil }
     /// `DCAMP_SLOW_IMAGES=all`: a photo in every reply of topic 101, each 0.3 s late (scroll load).
     static var photoEveryReply: Bool { ProcessInfo.processInfo.environment["DCAMP_SLOW_IMAGES"] == "all" }
+    /// `DCAMP_FLAG_REFETCH`: a repeat full read of a topic (`c=` or `all=1` after the first)
+    /// marks its replies " REFETCHED", so a UI test can see a refresh that re-reads it all.
+    static var flagRefetch: Bool { ProcessInfo.processInfo.environment["DCAMP_FLAG_REFETCH"] != nil }
     static let author = Person(id: -5, name: "Test member", initials: "TM")
     /// A shot preview blob: pressure rising to 9 bar, flow to 2 ml/s, weight to 36 g.
     static var shotPreview: String {
@@ -35,6 +38,8 @@ enum BookmarkFixture {
 actor BookmarkFixtureServer {
     static let shared = BookmarkFixtureServer()
     private var items: [BookmarkItem]
+    /// Full reads (`c=` / `all=1`) per topic, for `BookmarkFixture.flagRefetch`.
+    private var fullReads: [Int: Int] = [:]
     /// DM people-picker tests: 21 is a 1:1 with another member, 22 a Derek DM.
     private var dmMembers: [Int: [Person]] = [
         21: [BookmarkFixture.author, Person(id: -6, name: "Other member", initials: "OM")],
@@ -43,12 +48,18 @@ actor BookmarkFixtureServer {
     /// The last dm_invite's `days` (the picker's "see N days" field).
     private(set) var lastInviteDays: String?
     private var chatPolls = 0
-    /// Mute-thread tests: per-thread state, like the server's single follow/mute row
-    /// (Follow unmutes, Unfollow and Mute unfollow). Threads start followed and unmuted.
+    /// Mute-thread tests: per-thread state, modelled on the server's single follow/mute row:
+    /// Follow unmutes, Unfollow mutes, Mute unfollows, Unmute leaves Follow alone. Threads start
+    /// followed and unmuted. Modes: `write-error` fails thread_mute; `mute-bad-reply` answers
+    /// without `muted` and changes nothing; `mute-unclear-reply` applies the change but answers
+    /// `muted:"yes"`; `mute-no-following` applies it and leaves `following` out of the reply.
     private var following: [Int: Bool] = [:]
     private var muted: [Int: Bool] = [:]
-    /// `message` calls so far (thread-load-error fails the first, thread-reload-error all but the first).
+    /// `message` calls so far (thread-load-error and thread-gone-then-ok fail the first,
+    /// thread-reload-error and thread-poll-auth-lost all but the first).
     private var messageCalls = 0
+    /// activity_feed calls so far (the activity-flaky / activity-then-fail modes).
+    private var feedCalls = 0
 
     init() {
         items = BookmarkFixture.mode == "empty" ? [] : [BookmarkFixture.item(), BookmarkFixture.item(commentID: 12)] +
@@ -90,6 +101,7 @@ actor BookmarkFixtureServer {
             // tests rely on the plain fixture leaving activity_feed unanswered.
             return try await NewForYouFixtureServer.shared.data(action, params)
         case "activity_read":
+            if BookmarkFixture.mode == "activity-read-error" { throw failure() }
             return Data(#"{"ok":true}"#.utf8)
         case "dm_conversations":
             // A 1:1 whose last message has a translation, and a group of four.
@@ -97,8 +109,11 @@ actor BookmarkFixtureServer {
         case "message":
             messageCalls += 1
             if BookmarkFixture.mode == "thread-load-error", messageCalls == 1 { throw failure() }
+            if BookmarkFixture.mode == "thread-gone-then-ok", messageCalls == 1 {
+                throw DcampAPI.APIError(message: "Topic not found", code: "api")   // not worth retrying by itself
+            }
             if BookmarkFixture.mode == "thread-reload-error", messageCalls > 1 { throw failure() }
-            if BookmarkFixture.mode == "thread-auth-lost" {
+            if BookmarkFixture.mode == "thread-auth-lost" || (BookmarkFixture.mode == "thread-poll-auth-lost" && messageCalls > 1) {
                 throw DcampAPI.APIError(message: "Please log in to continue.", code: nil)
             }
             let mid = Int(params["id"] ?? "") ?? 100
@@ -106,6 +121,9 @@ actor BookmarkFixtureServer {
             // Topic 102 is a long one (DCAMP_BOOKMARKS_SCREEN=big): 400 replies of a few
             // formatted paragraphs, a photo in every 8th, for checking scroll cost.
             let count = mid == 101 ? 60 : mid == 102 ? 400 : 40
+            if params["c"] != nil || params["all"] == "1" { fullReads[mid, default: 0] += 1 }
+            // " REFETCHED#<n>": the n-th full read of this topic (n > 1).
+            let refetched = BookmarkFixture.flagRefetch && fullReads[mid, default: 0] > 1 ? " REFETCHED#\(fullReads[mid, default: 0])" : ""
             let offset = mid == 101 ? 1000 : mid == 102 ? 2000 : 0
             // DCAMP_SLOW_IMAGES: photos in the replies just above 101's first unread (1036)
             // that arrive late and grow from the placeholder, as they do on a real network.
@@ -121,7 +139,10 @@ actor BookmarkFixtureServer {
                 let photo = !photos.contains(id) ? ""
                     : id % 2 == 0 ? "<figure class=\"attachment attachment--preview\" data-trix-attachment=\"{&quot;contentType&quot;:&quot;image/png&quot;,&quot;height&quot;:900,&quot;width&quot;:1200}\"><img src=\"\(src)\" width=\"1200\" height=\"900\"></figure>"
                     : "<div><img src=\"\(src)\"></div>"
-                let text = mid != 102 ? "<p>Reply \(id): saved comment destination.</p>"
+                // Reply 36 of topic 100 links back to reply 12 of the same topic, like a quote's
+                // "wrote:" link (12 is in the collapsed middle unless the whole topic is shown).
+                let text = mid == 100 && $0 == 36 ? "<p>Reply 36: as <a href=\"#/message/100?c=12\">reply twelve</a> said.</p>"
+                    : mid != 102 ? "<p>Reply \(id): saved comment destination.\(refetched)</p>"
                     : "<div>Reply \(id): I tried the <strong>new profile</strong> with a finer grind and it ran much slower than before.<br><br>"
                     + "Settings were <em>18 g in, 36 g out</em>, about 32 seconds. See <a href=\"https://decentespresso.com/docs\">the docs</a> for the rest.<br><br>"
                     + "Anyone else seeing this on the latest firmware? It started after the update last week.</div>"
@@ -136,7 +157,10 @@ actor BookmarkFixtureServer {
                 message: MessageDetail(id: mid, projectId: 1, subject: "Bookmark test thread", createdAt: 1_789_000_000,
                                        commentCount: count, body: "<p>A post for testing the bookmark menu.</p>", author: BookmarkFixture.author),
                 comments: collapsed ? Array(comments.prefix(5)) + Array(comments.suffix(5)) : comments,
-                collapsed: collapsed ? 1 : 0, total: count, head: 5, tail: 5)
+                // thread-total-mismatch: the short answer counts one reply more than the topic
+                // has, so a whole-topic view always looks like it's missing one.
+                collapsed: collapsed ? 1 : 0,
+                total: collapsed && BookmarkFixture.mode == "thread-total-mismatch" ? count + 1 : count, head: 5, tail: 5)
             resp.following = FlexFlag(following[mid] ?? true)
             resp.muted = FlexFlag(muted[mid] ?? false)
             return try encoder.encode(resp)
@@ -146,6 +170,8 @@ actor BookmarkFixtureServer {
             guard let mid = Int(params["id"] ?? ""), let m = params["mute"], ["0", "1"].contains(m) else { throw failure() }
             muted[mid] = m == "1"
             if m == "1" { following[mid] = false }
+            if BookmarkFixture.mode == "mute-unclear-reply" { return Data(#"{"ok":true,"muted":"yes","following":0}"#.utf8) }
+            if BookmarkFixture.mode == "mute-no-following" { return Data(#"{"ok":true,"muted":\#(m)}"#.utf8) }
             return try JSONSerialization.data(withJSONObject: ["ok": true, "muted": m == "1" ? 1 : 0,
                                                                "following": (following[mid] ?? true) ? 1 : 0])
         case "thread_follow":
@@ -200,9 +226,22 @@ actor BookmarkFixtureServer {
             return Data(##"{"ok":true,"groups":[{"type":"message","subject":"Bookmark fixture post","snippet":"A post for testing the bookmark menu.","route":"#/message/100","count":2,"new":1,"last_at":\##(now - 3600),"reactors":[{"person":{"id":-6,"name":"Other member"},"content":"&#x1F44D;","new":1,"created_at":\##(now - 3600)},{"person":{"id":-7,"name":"Third member"},"content":"Great tip","new":0,"created_at":\##(now - 86400)}]},{"type":"comment","subject":"Grinder settings","route":"#/message/100?c=12","count":1,"new":0,"last_at":\##(now - 172800),"reactors":[{"person":{"id":-6,"name":"Other member"},"content":"fa:star","new":0}]}]}"##.utf8)
         case "activity_feed" where BookmarkFixture.mode.hasPrefix("activity"):
             // activity: one unread mention + read history; activity-caught-up: read history only.
-            // Some numbers come as strings and one row is malformed, as a lenient decode must allow.
+            // activity-error: every load fails; activity-flaky: the first load fails, then as
+            // activity; activity-then-fail: the first load is caught up, every later one fails;
+            // activity-read-error: as activity, but activity_read fails; activity-auth-lost:
+            // the load answers "Please log in…" (the login expired).
+            // Some numbers come as strings, an id comes as a number, and one row isn't an
+            // object, as a lenient decode must allow.
+            // New's count asks for the feed too (limit 200, from home): these modes test the
+            // bell, so New gets an empty feed and doesn't use up the bell's calls.
+            if params["limit"] == String(NewForYouStore.feedLimit) { return Data(#"{"ok":true,"unread":0,"items":[]}"#.utf8) }
+            feedCalls += 1
+            let mode = BookmarkFixture.mode
+            if mode == "activity-auth-lost" { throw DcampAPI.APIError(message: "Please log in to continue.", code: nil) }
+            if mode == "activity-error" || (mode == "activity-flaky" && feedCalls == 1)
+                || (mode == "activity-then-fail" && feedCalls > 1) { throw failure() }
             let now = Int(Date().timeIntervalSince1970)
-            let unread = BookmarkFixture.mode == "activity"
+            let unread = mode != "activity-caught-up" && mode != "activity-then-fail"
                 ? ##"{"kind":"mention","subject":"Unread fixture mention","route":"#/message/100","created_at":\##(now - 600),"read":0,"ids":"901","actor":{"id":-6,"name":"Other member"}},"## : ""
             return Data(##"{"ok":true,"unread":"\##(unread.isEmpty ? 0 : 1)","items":[\##(unread){"kind":"comment_own","subject":"Read fixture reply","route":"#/message/100?c=12","created_at":"\##(now - 86400)","read":"1","more":"2","ids":902,"actor":{"id":-6,"name":"Other member"}},{"kind":"dm","subject":"Read fixture message","route":"#/pings/7","created_at":\##(now - 172800),"read":1,"ids":"903"},"not a row"]}"##.utf8)
         case "search":
@@ -250,8 +289,9 @@ actor BookmarkFixtureServer {
         DcampAPI.APIError(message: "Bookmark test service unavailable", code: "fixture")
     }
 }
-/// Serves the slow-image fixture's photos: a 1200×900 picture per URL, each later than
-/// the last (photo-1026 after 1 s, then every 0.4 s), like a real feed of uploads.
+/// Serves the fixture's photos, a 1200×900 PNG per URL. photo-1026…1035 come
+/// 1 s + 0.4 s × (id − 1026) after they're requested, like a real feed of uploads; topic
+/// 102's photos and `DCAMP_SLOW_IMAGES=all` come after 0.3 s.
 final class FixtureImageProtocol: URLProtocol {
     static let host = "fixture-images.invalid"
     nonisolated(unsafe) private static var installed = false

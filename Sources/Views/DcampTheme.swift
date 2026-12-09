@@ -124,9 +124,11 @@ extension View {
 
     /// Preserve the web-inspired point sizes at the default setting while following
     /// Dynamic Type, including app-specific changes from Control Center's Text Size.
-    /// Heading sizes scale on Apple's heading curves, which grow far less at the
-    /// accessibility sizes than body text (Title ~2x, body ~3x): scaled like body text,
-    /// a 22pt heading broke mid-word ("Reaction/s").
+    /// The curve is picked by size (`dcTextStyle(forSize:)`): 19pt and up, which by
+    /// convention is only used for headings, scales on a heading curve, which grows less
+    /// at the accessibility sizes than body text (Title about 2x, body about 3x). Scaled
+    /// like body text, a 22pt heading broke mid-word ("Reaction/s"). Pass `relativeTo:`
+    /// to choose the curve yourself. Every curve gives the same size at the default setting.
     func dcFont(size: CGFloat, weight: Font.Weight = .regular,
                 relativeTo textStyle: Font.TextStyle? = nil) -> some View {
         modifier(DCScaledFont(size: size, weight: weight, relativeTo: textStyle ?? dcTextStyle(forSize: size)))
@@ -148,7 +150,9 @@ extension View {
     }
 }
 
-/// The Dynamic Type curve a custom size scales on (see `dcFont`).
+/// The Dynamic Type curve a custom size scales on (see `dcFont`). The buckets don't follow
+/// Apple's base sizes exactly: 21–27pt uses Title (Apple's Title 1, base 28), not Title 2
+/// (base 22). HeadingScaleTests pins them, boundaries included.
 func dcTextStyle(forSize size: CGFloat) -> Font.TextStyle {
     switch size {
     case 28...: return .largeTitle

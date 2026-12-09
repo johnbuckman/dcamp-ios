@@ -82,11 +82,11 @@ enum Inline {
             case "span":
                 // dcamp's fgColor/bgColor Trix attributes → inline color/background-color.
                 if closing { if !colorStack.isEmpty { colorStack.removeLast() } }
-                else { colorStack.append(cssColors(TrixParser.attrValue(tagContent, "style") ?? "")) }
+                else { colorStack.append(inked(cssColors(TrixParser.attrValue(tagContent, "style") ?? ""))) }
             case "mark":
                 if closing { if !colorStack.isEmpty { colorStack.removeLast() } }
                 else {
-                    let c = cssColors(TrixParser.attrValue(tagContent, "style") ?? "")
+                    let c = inked(cssColors(TrixParser.attrValue(tagContent, "style") ?? ""))
                     colorStack.append((fg: c.fg, bg: c.bg ?? Color.yellow.opacity(0.35)))
                 }
             default: break
@@ -106,6 +106,16 @@ enum Inline {
             return URL(string: "dcamp://route?t=\(enc)")
         }
         return AppConfig.absoluteLink(href)
+    }
+
+    /// Text on a highlight: the composer's highlight colours are all pale, so the theme's
+    /// light text was unreadable on them in dark mode. Like the web (dcamp.css: in dark mode
+    /// `[style*="background-color"]{color:#1a1a1a}`), a highlight with an explicit background
+    /// colour and no text colour of its own is drawn in near-black. A bare `<mark>` keeps the
+    /// theme colour. Close to the light theme's text, so light mode barely changes.
+    static let highlightInk = Color(.sRGB, red: 0x1a / 255.0, green: 0x1a / 255.0, blue: 0x1a / 255.0, opacity: 1)
+    static func inked(_ c: (fg: Color?, bg: Color?)) -> (fg: Color?, bg: Color?) {
+        (fg: c.fg ?? (c.bg != nil ? highlightInk : nil), bg: c.bg)
     }
 
     /// Extract `color` and `background-color` from an inline CSS `style` string.

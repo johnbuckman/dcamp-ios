@@ -61,7 +61,9 @@ final class ComposerModel {
     var html = ""
     var contentLength = 0
     var contentHeight: CGFloat = 0     // editor content height reported by the WebView (auto-grow)
-    var toolbarHeight: CGFloat = 44    // the Trix toolbar's real height (grows with the text size)
+    /// The Trix toolbar's height as editor.html reports it (it grows with the text size; about
+    /// 55pt at the default size). 44 is only a placeholder until the first report.
+    var toolbarHeight: CGFloat = 44
     var ready = false
     var editorFocused = false      // editor has the caret (JS focus event) — drives keyboard scrolling
     var mentionQuery: String?      // non-nil while typing "@query"
@@ -214,11 +216,12 @@ struct InlineComposer: View {
 
     @State private var sending = false
 
-    /// Auto-grow: the WebView reports its content height; the composer grows from a
-    /// compact single-line size up to a cap, then scrolls internally (#9). The toolbar's
-    /// height is reported too: at a large text size it is far taller than 44pt, and a
-    /// fixed allowance left it covering the text area. At the default size the result
-    /// stays within a few points of the old 120pt minimum.
+    /// Auto-grow: the WebView reports its text height and its toolbar height, and the
+    /// composer is toolbar + text, from a 120pt floor up to toolbar + 236 (236pt of text),
+    /// then scrolls internally (#9). The toolbar's buttons grow with the text size (about
+    /// 55pt at the default size, far taller at the accessibility sizes); the old fixed 44pt
+    /// allowance let the toolbar cover the text area. At the default size an empty composer
+    /// is still about 120pt; with more text it runs about 11pt taller than with the old 44pt allowance.
     private var composerHeight: CGFloat {
         min(max(model.contentHeight + model.toolbarHeight, 120), model.toolbarHeight + 236)
     }
@@ -247,7 +250,8 @@ struct InlineComposer: View {
         }
         // Over the whole composer, not just the editor: as a child of the editor the
         // Send row was drawn on top of the list and cut the last suggestion off.
-        .overlay(alignment: .top) { MentionOverlay(model: model).padding(.top, 52).padding(.horizontal, 8) }
+        // Just below the toolbar, which grows with the text size.
+        .overlay(alignment: .top) { MentionOverlay(model: model).padding(.top, model.toolbarHeight + 8).padding(.horizontal, 8) }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .background(Color.dcBg)
         .onChange(of: model.submitRequested) { _, _ in send() }   // ⌘↵ from the editor
@@ -512,8 +516,12 @@ struct ComposerWebView: UIViewRepresentable {
             case "change":
                 model.html = body["html"] as? String ?? ""
                 model.contentLength = body["length"] as? Int ?? 0
-                if let h = body["height"] as? Int, h > 0, CGFloat(h) != model.contentHeight { model.contentHeight = CGFloat(h) }
-                if let t = body["toolbar"] as? Int, t > 0, CGFloat(t) != model.toolbarHeight { model.toolbarHeight = CGFloat(t) }
+                // Read as numbers, not Ints, so a non-integer height would still parse (editor.html
+                // rounds both up today). Write only
+                // on a change: our own frame change fires a JS resize that re-reports the same
+                // heights, which would otherwise churn the layout.
+                if let h = (body["height"] as? NSNumber)?.doubleValue, h > 0, CGFloat(h) != model.contentHeight { model.contentHeight = CGFloat(h) }
+                if let t = (body["toolbar"] as? NSNumber)?.doubleValue, t > 0, CGFloat(t) != model.toolbarHeight { model.toolbarHeight = CGFloat(t) }
             case "mention":
                 model.mentionQuery = body["q"] as? String
             case "submit":

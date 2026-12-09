@@ -31,6 +31,29 @@ final class DynamicTypeTests: XCTestCase {
                        accuracy: 1, "The default text size should keep the existing typography")
     }
 
+    /// Headings (19pt and up) scale on a heading curve, not the body curve: at the largest
+    /// size a 22pt heading matches Title's scaling and is well under body's.
+    func testHeadingSizesScaleOnTheHeadingCurve() {
+        func width(_ view: some View) -> CGFloat {
+            UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: 4000, height: 2000)).width
+        }
+        let biggest = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
+        let titleSize = UIFontMetrics(forTextStyle: .title1).scaledValue(for: 22, compatibleWith: biggest)
+        let bodySize = UIFontMetrics(forTextStyle: .body).scaledValue(for: 22, compatibleWith: biggest)
+        let heading = width(Text("Direct Messages").dcFont(size: 22, weight: .heavy).dynamicTypeSize(.accessibility5))
+        let onTitle = width(Text("Direct Messages").font(.system(size: titleSize, weight: .heavy)))
+        let onBody = width(Text("Direct Messages").font(.system(size: bodySize, weight: .heavy)))
+        XCTAssertEqual(heading, onTitle, accuracy: 1, "a 22pt heading scales on Title")
+        XCTAssertLessThan(heading, onBody * 0.9, "not on the body curve")
+
+        // At the default setting every curve keeps the point size.
+        for size: CGFloat in [19, 22, 28, 32] {
+            XCTAssertEqual(width(Text("Direct Messages").dcFont(size: size, weight: .heavy).dynamicTypeSize(.large)),
+                           width(Text("Direct Messages").font(.system(size: size, weight: .heavy))),
+                           accuracy: 1, "\(size)pt at the default size")
+        }
+    }
+
     func testRichMessageBodyInheritsScaledFont() {
         func measure(_ size: DynamicTypeSize) -> CGSize {
             let host = UIHostingController(rootView:
@@ -136,6 +159,46 @@ final class DynamicTypeTests: XCTestCase {
         XCTAssertEqual(tableDraft, "Keep this cell")
         let smallerHTML = await model.currentHTML()
         XCTAssertEqual(smallerHTML, initialHTML)
+    }
+
+    /// The composer sizes itself as toolbar + text from the toolbar height editor.html
+    /// reports, so that height must arrive and follow the text size (a fixed 44pt let the
+    /// toolbar cover the text box at large sizes).
+    func testToolbarHeightIsReportedAndFollowsTextSize() async throws {
+        let model = ComposerModel()
+        let host = UIHostingController(rootView: ComposerWebView(model: model).dynamicTypeSize(.large))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        window.rootViewController = host
+        window.isHidden = false
+        host.view.layoutIfNeeded()
+        defer { window.isHidden = true }
+
+        try await waitUntil { model.ready }
+        let web = try XCTUnwrap(model.webView)
+        func rendered() async throws -> CGFloat {
+            let value = try await web.evaluateJavaScript("toolbarHeight()")
+            return CGFloat(try XCTUnwrap(value as? NSNumber).doubleValue)
+        }
+        try await waitUntil {
+            let r = try await rendered()
+            return abs(r - model.toolbarHeight) < 1
+        }
+        let initial = model.toolbarHeight
+        XCTAssertGreaterThan(initial, 0)
+
+        host.rootView = ComposerWebView(model: model).dynamicTypeSize(.accessibility3)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        try await waitUntil { model.toolbarHeight > initial + 10 }
+        let large = try await rendered()
+        XCTAssertEqual(model.toolbarHeight, large, accuracy: 1, "the model has the toolbar's real height")
+
+        host.rootView = ComposerWebView(model: model).dynamicTypeSize(.xSmall)
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        try await waitUntil { model.toolbarHeight < initial }
     }
 
     func testOpenSheetObservesSavedSizeWithoutBeingRecreated() async throws {

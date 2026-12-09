@@ -218,8 +218,9 @@ struct MessageResponse: Codable {
     var lastVisit: Int?          // epoch of the viewer's previous visit → since-last-visit marker
     var bookmarks: ThreadBookmarks?
     /// Whether the viewer muted this thread (no notifications, left out of summaries). Absent on older
-    /// servers and when signed out; the ⋯ menu then has no Mute item. Read leniently (0/1, bool or
-    /// string): a strict Int would fail the whole thread's decode if the server sent `true`.
+    /// servers, and ignored when signed out (ThreadDetailView.load); either way the ⋯ menu has no
+    /// Mute item. Read leniently (0/1, bool or string): a strict Int would fail the whole thread's
+    /// decode if the server sent `true`.
     var muted: FlexFlag?
     var message: MessageDetail
     var comments: [Comment]?
@@ -592,14 +593,19 @@ struct ActivityFeedResult: Codable {
     var unread: Int?
 }
 
-// The feed is read leniently: a row the app can't read is skipped, and numbers may arrive
-// as strings. A strict decode failed the WHOLE feed on one odd row, which the bell then
-// showed as "You're all caught up".
+// The feed is read leniently: a row that isn't an object is skipped, a field the app can't
+// read becomes nil, and numbers may arrive as strings or bools. (A strict decode used to fail
+// the WHOLE feed on one odd row.) But `items` that isn't a list at all is an error, shown as
+// one: read as an empty feed it would be a false "You're all caught up".
 extension ActivityFeedResult {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         ok = try? c.decodeIfPresent(Bool.self, forKey: .ok)
-        items = ((try? c.decodeIfPresent([Lenient<ActivityItem>].self, forKey: .items)) ?? nil)?.compactMap(\.value) ?? []
+        if c.contains(.items), try !c.decodeNil(forKey: .items) {
+            items = try c.decode([Lenient<ActivityItem>].self, forKey: .items).compactMap(\.value)
+        } else {
+            items = []
+        }
         unread = ActivityItem.looseInt(c, .unread)
     }
 }
@@ -619,10 +625,11 @@ extension ActivityItem {
         actor = try? c.decodeIfPresent(Person.self, forKey: .actor)
     }
 
-    /// An int sent as a number, a numeric string or a bool; nil when absent or unreadable.
+    /// An int sent as a number, a numeric string or a bool; nil when absent or unreadable
+    /// (a fraction is truncated; a number too big for Int is unreadable, not a crash).
     static func looseInt<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) -> Int? {
         if let i = try? c.decodeIfPresent(Int.self, forKey: key) { return i }
-        if let d = try? c.decodeIfPresent(Double.self, forKey: key) { return Int(d) }
+        if let d = try? c.decodeIfPresent(Double.self, forKey: key) { return d.isFinite ? Int(exactly: d.rounded(.towardZero)) : nil }
         if let s = try? c.decodeIfPresent(String.self, forKey: key) { return Int(s.trimmingCharacters(in: .whitespaces)) }
         if let b = try? c.decodeIfPresent(Bool.self, forKey: key) { return b ? 1 : 0 }
         return nil
@@ -1025,12 +1032,9 @@ struct NewForYouItem: Codable, Identifiable, Hashable {
     var destination: Dest { firstUnreadCid.map { .comment(mid, $0) } ?? .thread(mid) }
 }
 
-/// A `new_for_you` page. The totals cover the whole list, not just this page.
-/// `snapshot` bounds a whole-list mark read; `next_cursor` ("<latest_at>,<mid>") is
-/// null on the last page.
 /// One row of the New page: a topic (with any unread mentions of you in it), an unread
-/// mention outside New's topics (the Chat Room, or a forum New doesn't cover), or a
-/// DM conversation with unread messages.
+/// mention outside New's topics (the Chat Room, or a forum New doesn't cover), a DM
+/// conversation with unread messages, or the bell's reaction roundup.
 enum NewForYouEntry: Identifiable, Hashable {
     case topic(NewForYouItem, mentions: [ActivityItem])
     case mention(ActivityItem)
@@ -1068,10 +1072,25 @@ enum NewForYouEntry: Identifiable, Hashable {
     }
 }
 
+/// A `new_for_you` page. The totals cover the whole list, not just this page.
+/// `snapshot` bounds a whole-list mark read; `next_cursor` ("<latest_at>,<mid>") is
+/// null on the last page.
 struct NewForYouPage: Codable {
     var items: [NewForYouItem] = []
     var totalTopics: Int?
     var totalUnread: Int?
     var snapshot: Int?
     var nextCursor: String?
+}
+
+extension NewForYouPage {
+    /// A page with no `items` key is an empty page, not a decoding failure.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try c.decodeIfPresent([NewForYouItem].self, forKey: .items) ?? []
+        totalTopics = try c.decodeIfPresent(Int.self, forKey: .totalTopics)
+        totalUnread = try c.decodeIfPresent(Int.self, forKey: .totalUnread)
+        snapshot = try c.decodeIfPresent(Int.self, forKey: .snapshot)
+        nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
+    }
 }

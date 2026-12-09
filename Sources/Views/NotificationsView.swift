@@ -16,15 +16,17 @@ import SwiftUI
 
 /// The bell and "Recent activity", like the web (dcamp.js fillBell / #/activity). Both read the
 /// recent-activity feed (same list + read state as the web). The bell shows only the UNREAD
-/// rows: "You're all caught up" when there are none, and "See all activity" at the bottom opens
+/// rows: "You're all caught up" when there are none (once a load has succeeded; a failed
+/// load shows its error instead), and "See all activity" at the bottom opens
 /// the full feed: unread first (dotted), then an "Earlier" separator and the read history.
 /// The home page's Recent activity button opens the full feed directly. Tapping a row marks it
 /// read and hands its route to `onOpen`.
 struct NotificationsView: View {
     let store: NotificationsStore
     var onOpen: (String) -> Void
-    /// Show the whole feed (Recent activity) rather than the bell's unread rows. A binding, not
-    /// a value seeded into @State: the sheet's content is built before the presenter sets it.
+    /// Show the whole feed (Recent activity) rather than the bell's unread rows. MainView owns
+    /// it: Recent activity sets it before presenting, See all activity sets it from here, and the
+    /// sheet's onDismiss resets it so the next bell tap opens on unread.
     @Binding var showAll: Bool
 
     @Environment(\.dismiss) private var dismiss
@@ -45,16 +47,18 @@ struct NotificationsView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if store.feed.isEmpty && store.loadingFeed {
-                    ProgressView()
-                } else if store.feed.isEmpty, let error = store.feedError {
-                    // never a false "all caught up": say the feed didn't load
+                if rows.isEmpty, let error = store.feedError {
+                    // Nothing to show and the load failed: say so, never a false "all caught up"
+                    // (even when an older, all-read feed is still cached).
                     ContentUnavailableView {
                         Label(T("Couldn't load recent activity"), systemImage: "exclamationmark.triangle")
                     } description: { Text(error) } actions: {
                         Button(T("Try again")) { Task { await store.loadFeed() } }.disabled(store.loadingFeed)
                     }
                     .accessibilityIdentifier("activity-load-error")
+                } else if rows.isEmpty && (store.loadingFeed || !store.loadedOnce) {
+                    // Not loaded yet (or reloading an empty list): no verdict until the server answers.
+                    ProgressView()
                 } else if rows.isEmpty {
                     if showAll {
                         ContentUnavailableView(T("No recent activity yet."), systemImage: "clock.arrow.circlepath")
@@ -65,6 +69,20 @@ struct NotificationsView: View {
                     }
                 } else {
                     List {
+                        if store.feedError != nil {
+                            // A refresh or Load more failed over rows already shown.
+                            Button { Task { await store.loadFeed() } } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                                    Text(T("Couldn't refresh recent activity")).font(.footnote.weight(.semibold))
+                                    Spacer(minLength: 4)
+                                    Text(T("Try again")).font(.footnote.weight(.semibold)).foregroundStyle(Color.dcAccent)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(store.loadingFeed)
+                            .accessibilityIdentifier("activity-refresh-error")
+                        }
                         ForEach(rows) { item in
                             if item.id == firstReadID {
                                 Text(T("Earlier")).font(.caption.weight(.bold)).foregroundStyle(.secondary)
@@ -120,6 +138,7 @@ struct NotificationsView: View {
                 }
             }
             .task { await store.loadFeed(limit: 80) }
+            .errorAlert(T("Couldn't mark all read"), message: Bindable(store).actionError)
         }
     }
 
