@@ -43,7 +43,9 @@ struct Avatar: View {
     var body: some View {
         Group {
             if let url = person?.avatarURL {
-                AsyncImage(url: url) { phase in
+                // 200 px = the web's dcScale(av, 200): a tiny cached .avif instead of
+                // the uploaded original (often a multi-MB phone photo) for a 36 pt circle.
+                AsyncImage(url: AppConfig.scaledImageURL(url, width: 200)) { phase in
                     switch phase {
                     case .success(let img): img.resizable().interpolation(.high).antialiased(true).scaledToFill()
                     default: initialsCircle
