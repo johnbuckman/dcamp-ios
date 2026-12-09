@@ -204,7 +204,7 @@ struct ForumsHomeView: View {
         .onDisappear { editing = false }
     }
 
-    /// Same pill as Recent activity, its red count first (#11).
+    /// A pill like the summary bar's, its red count (topics only) first (#11).
     private var newPill: some View {
         // Opens and closes the list below, like Show/Hide summary.
         Button { withAnimation { newExpanded.toggle() } } label: {

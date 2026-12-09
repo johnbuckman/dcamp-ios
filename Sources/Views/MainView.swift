@@ -353,7 +353,9 @@ private struct DcampChrome: ViewModifier {
                         }
                         await DcampAPI.shared.markEverythingRead(forumIDs: session.boards.map(\.id))
                         if let newFailed { markAllError = newFailed }
-                        await newStore.refreshCount()            // its mentions and DMs went too
+                        // The bell and DMs were just read: drop New's mention/DM rows and re-count
+                        // (the count alone no longer re-reads them).
+                        await newStore.afterMarkEverything()
                         await session.refresh()
                         await notifStore.refreshUnread()
                         NotificationCenter.default.post(name: .dcampMarkedAllRead, object: nil)

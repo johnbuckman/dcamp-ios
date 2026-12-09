@@ -21,7 +21,7 @@ final class NewForYouUITests: XCTestCase {
         add(a)
     }
 
-    /// Wait until the pill's label is exactly `label` ("New, 38" or "New").
+    /// Wait until the pill's label is exactly `label` ("New, 36" or "New").
     private func pill(_ app: XCUIApplication, is label: String, file: StaticString = #filePath, line: UInt = #line) {
         let pill = app.buttons["new-for-you"]
         XCTAssertTrue(pill.waitForExistence(timeout: 10), file: file, line: line)
@@ -118,7 +118,7 @@ final class NewForYouUITests: XCTestCase {
         let first = app.staticTexts["Reply 1036: saved comment destination."]
         XCTAssertTrue(first.waitForExistence(timeout: 10))
         XCTAssertTrue(first.isHittable, "the first unread reply is on screen")
-        // At the top, to read down from (centred, a long reply started above the screen).
+        // At the top, to read down from (centring it put a long reply's start above the screen).
         let screen = app.windows.firstMatch.frame
         XCTAssertLessThan(first.frame.minY, screen.minY + screen.height * 0.35, "the first unread reply starts near the top")
         screenshot(app, "opened at first unread")
@@ -169,9 +169,10 @@ final class NewForYouUITests: XCTestCase {
         let r = row(app, 101)
         XCTAssertTrue(r.waitForExistence(timeout: 8))
         let mark = markButton(app, "101")
-        XCTAssertTrue(mark.exists, "always in view, not only in a menu")
+        XCTAssertTrue(mark.isHittable, "always in view, not only in a menu")
         mark.tap()
         XCTAssertTrue(r.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["chevron.backward"].exists, "marking didn't also open the topic")
         pill(app, is: "New, 35")
         // Close and reopen: read on the server, so still gone.
         app.buttons["new-for-you"].tap()

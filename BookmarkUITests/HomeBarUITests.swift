@@ -1,12 +1,13 @@
 import XCTest
 
 /// The home page's summary bar and top bar, like the web's: since-your-last-visit
-/// window, Show summary for a cached summary, Recent activity, Email summaries, Help.
+/// window, Show summary for a cached summary, the New pill, Email summaries, Help.
 final class HomeBarUITests: XCTestCase {
-    private func launchHome() -> XCUIApplication {
+    private func launchHome(summaryFails: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DCAMP_BOOKMARKS_TEST"] = "populated"
         app.launchEnvironment["DCAMP_BOOKMARKS_SCREEN"] = "home"
+        if summaryFails { app.launchEnvironment["DCAMP_SUMMARY_FAIL"] = "1" }
         app.launch()
         return app
     }
@@ -37,4 +38,26 @@ final class HomeBarUITests: XCTestCase {
         app.buttons["open-help"].tap()
         XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 5))
     }
+
+    /// A summary that can't be made says so, with Try again, instead of an empty panel.
+    func testAFailedSummarySaysSoAndTryAgainWorks() {
+        let app = launchHome(summaryFails: true)
+        let window = app.buttons["summary-window"]
+        XCTAssertTrue(window.waitForExistence(timeout: 10))
+        window.tap()
+        let seven = app.buttons["past 7 days"]
+        XCTAssertTrue(seven.waitForExistence(timeout: 5))
+        seven.tap()                                     // no cached summary for 7 days
+        let go = app.buttons["summary-go"]
+        let summarize = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Summarize"), object: go)
+        XCTAssertEqual(XCTWaiter.wait(for: [summarize], timeout: 5), .completed, go.label)
+        go.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["summary-error"].waitForExistence(timeout: 8), "the failure is shown, not an empty panel")
+        let retry = app.buttons["summary-retry"]
+        XCTAssertTrue(retry.exists)
+        retry.tap()
+        XCTAssertTrue(app.staticTexts["No activity in this window."].waitForExistence(timeout: 8), "Try again made it")
+        XCTAssertFalse(retry.exists)
+    }
+
 }

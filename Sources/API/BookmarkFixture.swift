@@ -13,6 +13,8 @@ enum BookmarkFixture {
     /// `DCAMP_FLAG_REFETCH`: a repeat full read of a topic (`c=` or `all=1` after the first)
     /// marks its replies " REFETCHED", so a UI test can see a refresh that re-reads it all.
     static var flagRefetch: Bool { ProcessInfo.processInfo.environment["DCAMP_FLAG_REFETCH"] != nil }
+    /// `DCAMP_SUMMARY_FAIL=1`: the first home summary build (not a peek) fails.
+    static var summaryFails: Bool { ProcessInfo.processInfo.environment["DCAMP_SUMMARY_FAIL"] != nil }
     static let author = Person(id: -5, name: "Test member", initials: "TM")
     /// A shot preview blob: pressure rising to 9 bar, flow to 2 ml/s, weight to 36 g.
     static var shotPreview: String {
@@ -48,6 +50,8 @@ actor BookmarkFixtureServer {
     /// The last dm_invite's `days` (the picker's "see N days" field).
     private(set) var lastInviteDays: String?
     private var chatPolls = 0
+    /// `BookmarkFixture.summaryFails`: the first summary build has failed.
+    private var summaryFailed = false
     /// Mute-thread tests: per-thread state, modelled on the server's single follow/mute row:
     /// Follow unmutes, Unfollow mutes, Mute unfollows, Unmute leaves Follow alone. Threads start
     /// followed and unmuted. Modes: `write-error` fails thread_mute; `mute-bad-reply` answers
@@ -181,6 +185,9 @@ actor BookmarkFixtureServer {
             return try JSONSerialization.data(withJSONObject: ["ok": true, "following": fl == "1" ? 1 : 0])
         case "home_summary_info":
             return Data(#"{"ok":true,"hours":30,"first":false}"#.utf8)   // last visit 30 h ago → 2 days
+        case "home_summary" where BookmarkFixture.summaryFails && params["peek"] == "0" && !summaryFailed:
+            summaryFailed = true                     // the first summary build fails, Try again works
+            throw failure()
         case "home_summary":
             // A shared day summary already exists for the 2-day window only.
             guard params["days"] == "2" else { return Data(#"{"ok":true,"cached":false}"#.utf8) }

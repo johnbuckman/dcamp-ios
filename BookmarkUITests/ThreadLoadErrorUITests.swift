@@ -60,6 +60,10 @@ final class ThreadLoadErrorUITests: XCTestCase {
         let twelve = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Reply 12:")).firstMatch
         let there = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in twelve.exists && twelve.isHittable }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [there], timeout: 10), .completed, "scrolled to reply 12")
+        // Its start at the top, to read down from (not centred).
+        let screen = app.windows.firstMatch.frame
+        let atTop = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in twelve.frame.minY < screen.minY + screen.height * 0.35 }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [atTop], timeout: 5), .completed, "reply 12 starts near the top (y \(twelve.frame.minY))")
         XCTAssertTrue(app.staticTexts["thread-subject"].exists, "the topic is still there")
     }
 
