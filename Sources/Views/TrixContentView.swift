@@ -14,7 +14,7 @@ struct TrixContentView: View {
     var paragraphSpacing: CGFloat = 0
 
     @Environment(Router.self) private var router
-    private var blocks: [TrixBlock] { TrixParser.parse(html) }
+    private var blocks: [TrixBlock] { TrixParser.cachedParse(html) }
 
     var body: some View {
         let blocks = self.blocks
@@ -166,8 +166,8 @@ struct TrixBlockView: View {
                 }
             }
 
-        case .image(let url):
-            ZoomableTrixImage(url: url)
+        case .image(let url, let size):
+            ZoomableTrixImage(url: url, recordedSize: size)
 
         case .video(let url):
             VideoBlockView(url: url)
@@ -326,6 +326,8 @@ struct VideoPlayerSheet: View {
 /// wraps the photo instead of stretching full width.
 struct ZoomableTrixImage: View {
     let url: URL
+    /// The picture's size as the post records it; nil for most imported posts.
+    var recordedSize: CGSize? = nil
     @State private var showFull = false
     @State private var useOriginal = false
     @State private var retries = 0          // failed loads of the original so far
@@ -339,13 +341,26 @@ struct ZoomableTrixImage: View {
     /// before we give up and show "Image unavailable".
     private var displayURL: URL { useOriginal ? url : AppConfig.scaledImageURL(url) }
     private static let maxRetries = 2
+    private static let maxWidth: CGFloat = 320
+    private static let maxHeight: CGFloat = 420
+
+    /// Width over height, when known: the picture's box is then reserved before it
+    /// loads, so nothing below it moves when it arrives.
+    private var aspect: CGFloat? {
+        guard let s = recordedSize, s.width > 0, s.height > 0 else { return nil }
+        return s.width / s.height
+    }
 
     var body: some View {
+        picture
+            .rootFullScreenCover(isPresented: $showFull) { ImageZoomViewer(url: url) }
+    }
+
+    private var picture: some View {
         AsyncImage(url: displayURL) { phase in
             switch phase {
             case .success(let img):
-                img.resizable().scaledToFit()
-                    .frame(maxWidth: 320, maxHeight: 420)
+                sized(img.resizable())
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.dcLine, lineWidth: 1))
                     .contentShape(Rectangle())
@@ -355,23 +370,47 @@ struct ZoomableTrixImage: View {
                     TrixBlockView.placeholder(system: "photo", text: T("Image unavailable"))
                 } else if useOriginal {
                     // the original failed too → wait a moment and try it again
-                    TrixBlockView.placeholder(system: "photo", text: nil).overlay(ProgressView())
+                    placeholder(progress: true)
                         .task(id: attempt) {
                             try? await Task.sleep(nanoseconds: UInt64(1_500_000_000 * (retries + 1)))
                             retries += 1; attempt += 1
                         }
                 } else {
                     // scaled variant failed → retry with the untouched original
-                    TrixBlockView.placeholder(system: "photo", text: nil).overlay(ProgressView())
+                    placeholder(progress: true)
                         .onAppear { useOriginal = true }
                 }
             default:
-                TrixBlockView.placeholder(system: "photo", text: nil).overlay(ProgressView())
+                placeholder(progress: true)
             }
         }
         .id(attempt)
-        .rootFullScreenCover(isPresented: $showFull) { ImageZoomViewer(url: url) }
     }
+
+    /// The loaded picture: in its reserved box when the size is known, else fitted.
+    @ViewBuilder private func sized(_ img: Image) -> some View {
+        if let r = aspect {
+            img.aspectRatio(r, contentMode: .fit).frame(maxWidth: min(Self.maxWidth, Self.maxHeight * r))
+        } else {
+            img.scaledToFit().frame(maxWidth: Self.maxWidth, maxHeight: Self.maxHeight)
+        }
+    }
+
+    /// Before the picture arrives: its own box when the size is known, else the
+    /// standard placeholder.
+    @ViewBuilder private func placeholder(progress: Bool) -> some View {
+        if let r = aspect {
+            RoundedRectangle(cornerRadius: 10).fill(.quaternary)
+                .overlay { if progress { ProgressView() } else { Image(systemName: "photo").font(.title2).foregroundStyle(.secondary) } }
+                .aspectRatio(r, contentMode: .fit)
+                .frame(maxWidth: min(Self.maxWidth, Self.maxHeight * r))
+        } else if progress {
+            TrixBlockView.placeholder(system: "photo", text: nil).overlay(ProgressView())
+        } else {
+            TrixBlockView.placeholder(system: "photo", text: nil)
+        }
+    }
+
 }
 
 /// Full-screen image viewer: pinch to zoom, drag to pan, double-tap to toggle,

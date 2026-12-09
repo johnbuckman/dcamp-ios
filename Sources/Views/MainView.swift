@@ -223,6 +223,8 @@ struct MainView: View {
             if session.lang != "en" { await strings.load() }
             let screen = ProcessInfo.processInfo.environment["DCAMP_BOOKMARKS_SCREEN"]
             if screen == "thread" { path = [.thread(100)] }
+            else if screen == "reply" { path = [.comment(101, 1036)] }      // a link to a reply (New, the bell)
+            else if screen == "big" { path = [.thread(102)] }               // a long topic (400 replies)
             else if screen == "person" { router.personID = -6 }
             else if screen == "dm-people" { path = [.dm(21)] }
             else if screen == "dm-derek" { path = [.dm(22)] }

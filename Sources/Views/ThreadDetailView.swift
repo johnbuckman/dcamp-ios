@@ -26,6 +26,15 @@ struct ThreadDetailView: View {
     /// first load. Recomputing it each render made "No new messages" appear after
     /// Load all or a filter change even though the replies were unread.
     @State private var entryPosition: ThreadReadingPosition?
+    /// False from opening until the page is at its starting place (a linked reply, the
+    /// first unread, or the end), so it never shows the top first and then jumps.
+    @State private var positioned = false
+    /// The place being held while the page settles (photos above it load and grow).
+    /// Dropped as soon as the member touches, scrolls or clicks anything.
+    @State private var pin: ScrollPin?
+    /// The topic whose starting place has been set. Coming Back to this screen reruns its
+    /// task: it then refreshes without hiding the page or moving it.
+    @State private var positionedFor: Int?
     @State private var showAll = false          // "Load all messages" pressed for this thread
     @State private var collapsedTotal: Int?     // real comment count while the server sent a collapsed window
     @State private var collapsedHead = 10       // how many of `comments` are the head (the rest is the tail)
@@ -83,9 +92,9 @@ struct ThreadDetailView: View {
     private var hiddenCount: Int { comments.count - visibleComments.count }
 
     /// The first comment posted after the viewer's previous visit (for the marker).
-    private var firstUnreadCommentID: Int? {
+    private func firstUnread(in shown: [Comment]) -> Int? {
         guard let lv = lastVisit, lv > 0 else { return nil }
-        return visibleComments.first(where: { ($0.createdAt ?? 0) > lv })?.id
+        return shown.first(where: { ($0.createdAt ?? 0) > lv })?.id
     }
 
     private var initialReadingPosition: ThreadReadingPosition {
@@ -120,13 +129,19 @@ struct ThreadDetailView: View {
                 threadFilterChip
                 if let m = message {
                     messageCard(m)
-                    if !visibleComments.isEmpty {
-                        let shownCount = hiddenMiddle > 0 ? visibleComments.count + hiddenMiddle : visibleComments.count
+                    // Worked out once per render, not once per row (that was n² on long topics).
+                    let shown = visibleComments
+                    let firstUnreadID = firstUnread(in: shown)
+                    if !shown.isEmpty {
+                        let shownCount = hiddenMiddle > 0 ? shown.count + hiddenMiddle : shown.count
                         Text((shownCount == 1 ? T("{n} comment") : T("{n} comments")).replacingOccurrences(of: "{n}", with: "\(shownCount)"))
                             .dcFont(size: 16, weight: .bold).foregroundStyle(Color.dcInk).padding(.top, 4)
-                        VStack(spacing: 0) {
-                            ForEach(visibleComments) { c in
-                                if c.id == firstUnreadCommentID { SinceLastVisitDivider() }
+                        // Lazy: only replies near the screen exist. With every reply alive, each
+                        // Mac scroll-wheel event hover-hit-tested all of their views, which froze
+                        // long topics (a 6 s spin on a few hundred replies).
+                        LazyVStack(spacing: 0) {
+                            ForEach(shown) { c in
+                                if c.id == firstUnreadID { SinceLastVisitDivider() }
                                 commentRow(c).id("c-\(c.id)")
                                 Divider().background(Color.dcLine)
                                 if hiddenMiddle > 0, c.id == headBoundaryID { loadAllRow }
@@ -152,10 +167,15 @@ struct ThreadDetailView: View {
                 }
             }
             .padding(18).dcColumn()
+            .opacity(positioned || (message == nil && loadError != nil) ? 1 : 0)   // #23's load error shows during its retries
+            // Content above the starting place grows as its photos load: hold the place.
+            .background(GeometryReader { g in
+                Color.clear.onChange(of: g.size.height) { _, _ in holdPin(proxy) }
+            })
         }
         .background(Color.dcBg)
         .scrollContentBackground(.hidden)
-        .overlay { if loading && message == nil && loadError == nil { ProgressView() } }
+        .overlay { if loadError == nil && ((loading && message == nil) || !positioned) { ProgressView() } }
         .navigationTitle(message?.displaySubject ?? "")
         .navigationBarTitleDisplayMode(.inline)
         // errorAlert (Components.swift) keeps this modifier chain light enough to type-check.
@@ -239,8 +259,10 @@ struct ThreadDetailView: View {
             }
         }
         .task(id: currentID) {
-            entryPosition = nil
+            let first = positionedFor != currentID
+            if first { entryPosition = nil; pin = nil; positioned = false }
             await load()
+            guard first else { positioned = true; return await poll() }
             // A failed first load is retried quietly on the poll's pace (its error stays on
             // screen) until it, or Try again, works; only then is there a place to open at.
             var ticks = 0   // quarter seconds: a Try again that works is noticed quickly
@@ -253,24 +275,42 @@ struct ThreadDetailView: View {
             entryPosition = initialReadingPosition
             // Deep links take priority, then unread replies. Already-read topics
             // open at the end, where the caught-up message makes their state clear.
-            try? await Task.sleep(nanoseconds: 350_000_000)
+            // Hidden until it's there: one layout pass, then a jump nobody sees.
+            try? await Task.sleep(nanoseconds: 50_000_000)
             guard !Task.isCancelled else { return }
             switch entryPosition ?? .top {
             case .comment(let id):
-                withAnimation { proxy.scrollTo("c-\(id)", anchor: commentAnchor == id ? .center : .top) }
+                pin = ScrollPin(id: "c-\(id)", anchor: commentAnchor == id ? .center : .top)
             case .bottom:
-                proxy.scrollTo("thread-bottom", anchor: .bottom)
+                pin = ScrollPin(id: "thread-bottom", anchor: .bottom)
             case .top:
                 break
             }
-            // Live updates: new comments + streaming @derek/@deepseek replies.
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                if Task.isCancelled { break }
-                await pollUpdate()
-            }
+            if let pin { proxy.scrollTo(pin.id, anchor: pin.anchor) }
+            positioned = true
+            positionedFor = currentID
+            await poll()
         }
         }
+    }
+
+    /// Live updates: new comments + streaming @derek/@deepseek replies.
+    private func poll() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if Task.isCancelled { break }
+            await pollUpdate()
+        }
+    }
+
+    /// Put the held place back after the page's height changed, unless the member has
+    /// done anything since it was set (then they're in charge of the scroll).
+    private func holdPin(_ proxy: ScrollViewProxy) {
+        guard let p = pin else { return }
+        // Let go once the member does anything, and in any case after a few seconds:
+        // a late change shouldn't pull the page out from under them.
+        guard UserActivity.last < p.since, Date().timeIntervalSince(p.since) < ScrollPin.lifetime else { pin = nil; return }
+        proxy.scrollTo(p.id, anchor: p.anchor)
     }
 
     // MARK: message card
@@ -653,7 +693,8 @@ struct ThreadDetailView: View {
     }
 
     /// `message` params: all=1 once "Load all messages" was pressed; c=<cid> for a deep
-    /// link into the opening thread, so the server never collapses away the anchor.
+    /// link into the opening thread, so the server never collapses away the anchor. Opening
+    /// and Load all only: the 3-second refresh uses `ThreadPoll.params`.
     private var messageParams: [String: String] {
         var p = ["id": String(currentID)]
         if showAll { p["all"] = "1" }
@@ -750,30 +791,56 @@ struct ThreadDetailView: View {
         #if DEBUG
         if ThreadReadingFixture.mode != nil { return }
         #endif
-        // The first load failed: retry it quietly on the poll's pace (its error stays on screen).
         if message == nil { return }   // the opening task retries a failed first load
         let revision = bookmarks.revision, requestedID = currentID
-        guard let resp: MessageResponse = try? await api.call("message", messageParams),
+        guard let resp: MessageResponse = try? await api.call("message", ThreadPoll.params(requestedID)),
               currentID == requestedID else { return }   // polls stay quiet; ignore a reply for another topic
         bookmarks.applyThread(resp.bookmarks, messageID: requestedID, at: revision)
-        let fresh = resp.comments ?? []
-        if resp.isCollapsed || collapsedTotal != nil {
-            var merged = comments
-            var changed = false
-            let index = Dictionary(uniqueKeysWithValues: merged.enumerated().map { ($1.id, $0) })
-            for c in fresh {
-                if let i = index[c.id] {
-                    if merged[i].body != c.body || merged[i].streaming != c.streaming { merged[i] = c; changed = true }
-                } else { merged.append(c); changed = true }
-            }
-            if changed { comments = merged }
-            if resp.isCollapsed { collapsedTotal = max(resp.total ?? 0, comments.count) } else { collapsedTotal = nil; comments = fresh }
-        } else {
-            let changed = fresh.count != comments.count ||
-                zip(fresh, comments).contains { $0.body != $1.body || $0.streaming != $1.streaming }
-            if changed { comments = fresh }
-        }
+        let u = ThreadPoll.merge(shown: comments, collapsedTotal: collapsedTotal, response: resp)
+        if let c = u.comments { comments = c }
+        if collapsedTotal != u.collapsedTotal { collapsedTotal = u.collapsedTotal }
         if resp.message.boosts?.list.count != message?.boosts?.list.count { message = resp.message }
+    }
+}
+
+/// The topic's 3-second refresh.
+enum ThreadPoll {
+    /// Always the plain topic, never `all=1` or `c=`, whatever opened it. For a long topic
+    /// the server answers those with every reply: one live topic's was 923 KB
+    /// and took 3–7 s, and resending it every 3 s kept the topic downloading for as long
+    /// as it was open. The plain answer is the first and last few replies, ~40 KB, which
+    /// is where a new or still-streaming reply shows up.
+    static func params(_ id: Int) -> [String: String] { ["id": String(id)] }
+
+    struct Update {
+        /// The replies to show, or nil when nothing changed.
+        var comments: [Comment]?
+        /// Replies in the topic while only some are shown; nil when all of them are.
+        var collapsedTotal: Int?
+    }
+
+    /// Fold a poll's answer into what's on screen. When every reply is shown (Load all, or
+    /// opened at a reply) and the answer is only the first and last few, the replies are
+    /// kept, changed ones updated and new ones added at the end; a reply deleted from the
+    /// middle stays until the topic is opened again.
+    static func merge(shown: [Comment], collapsedTotal: Int?, response resp: MessageResponse) -> Update {
+        let fresh = resp.comments ?? []
+        guard resp.isCollapsed || collapsedTotal != nil else {
+            let changed = fresh.count != shown.count ||
+                zip(fresh, shown).contains { $0.body != $1.body || $0.streaming != $1.streaming }
+            return Update(comments: changed ? fresh : nil, collapsedTotal: nil)
+        }
+        var merged = shown
+        var changed = false
+        let index = Dictionary(shown.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for c in fresh {
+            if let i = index[c.id] {
+                if merged[i].body != c.body || merged[i].streaming != c.streaming { merged[i] = c; changed = true }
+            } else { merged.append(c); changed = true }
+        }
+        guard collapsedTotal != nil else { return Update(comments: changed ? merged : nil, collapsedTotal: nil) }
+        if resp.isCollapsed { return Update(comments: changed ? merged : nil, collapsedTotal: max(resp.total ?? 0, merged.count)) }
+        return Update(comments: fresh, collapsedTotal: nil)    // the topic got short enough to show whole
     }
 }
 
@@ -788,4 +855,12 @@ struct SinceLastVisitDivider: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
     }
+}
+
+/// A place in the thread held while it settles (see `ThreadDetailView.pin`).
+struct ScrollPin: Equatable {
+    let id: String
+    let anchor: UnitPoint
+    let since = Date()
+    static let lifetime: TimeInterval = 8
 }
