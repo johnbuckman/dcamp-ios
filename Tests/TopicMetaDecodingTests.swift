@@ -31,8 +31,8 @@ final class TopicMetaDecodingTests: XCTestCase {
             + (muted.isEmpty ? "" : #","muted":\#(muted)"#) + "}"
     }
 
-    /// `muted` (Mute thread) is read leniently too: the app used to decode it as a strict Int,
-    /// so a `true` from the server would have failed the whole topic.
+    /// `muted` (Mute thread) is read leniently too: a strict Int would fail the whole topic if
+    /// the server sent `true` or `"1"`.
     func testMutedAcceptsIntBoolStringOrAbsent() throws {
         XCTAssertEqual(try decode(topic(muted: "1"), as: MessageResponse.self).muted?.on, true)
         XCTAssertEqual(try decode(topic(muted: "0"), as: MessageResponse.self).muted?.on, false)

@@ -43,8 +43,11 @@ actor BookmarkFixtureServer {
     /// The last dm_invite's `days` (the picker's "see N days" field).
     private(set) var lastInviteDays: String?
     private var chatPolls = 0
-    /// Mute-thread tests: per-thread state, like the server's single follow/mute row
-    /// (Follow unmutes, Unfollow and Mute unfollow). Threads start followed and unmuted.
+    /// Mute-thread tests: per-thread state, modelled on the server's single follow/mute row:
+    /// Follow unmutes, Unfollow mutes, Mute unfollows, Unmute leaves Follow alone. Threads start
+    /// followed and unmuted. Modes: `write-error` fails thread_mute; `mute-bad-reply` answers
+    /// without `muted` and changes nothing; `mute-unclear-reply` applies the change but answers
+    /// `muted:"yes"`; `mute-no-following` applies it and leaves `following` out of the reply.
     private var following: [Int: Bool] = [:]
     private var muted: [Int: Bool] = [:]
     /// `message` calls so far (thread-load-error fails the first, thread-reload-error all but the first).
@@ -146,6 +149,8 @@ actor BookmarkFixtureServer {
             guard let mid = Int(params["id"] ?? ""), let m = params["mute"], ["0", "1"].contains(m) else { throw failure() }
             muted[mid] = m == "1"
             if m == "1" { following[mid] = false }
+            if BookmarkFixture.mode == "mute-unclear-reply" { return Data(#"{"ok":true,"muted":"yes","following":0}"#.utf8) }
+            if BookmarkFixture.mode == "mute-no-following" { return Data(#"{"ok":true,"muted":\#(m)}"#.utf8) }
             return try JSONSerialization.data(withJSONObject: ["ok": true, "muted": m == "1" ? 1 : 0,
                                                                "following": (following[mid] ?? true) ? 1 : 0])
         case "thread_follow":

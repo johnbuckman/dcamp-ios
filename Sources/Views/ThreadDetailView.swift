@@ -55,11 +55,12 @@ struct ThreadDetailView: View {
     @State private var moveError: String?
     @State private var composeError: String?
     @State private var bookmarkError: String?
-    @State private var bookmarkNotice: String?          // short confirmation bar: bookmark, follow, status
+    @State private var bookmarkNotice: String?          // short confirmation bar: bookmark, follow, mute, status, move
     @State private var following: Bool?          // nil = not offered (signed out / older server)
-    @State private var followBusy = false       // Follow and Mute change one server row: while either
-    @State private var muteBusy = false         // request runs, both controls wait (see rowBusy)
-    @State private var muted: Bool?             // nil = server doesn't report it (older server): no Mute item
+    // Follow and Mute share one server row; see rowBusy.
+    @State private var followBusy = false
+    @State private var muteBusy = false
+    @State private var muted: Bool?             // nil = not offered (signed out / older server): no Mute item
     @State private var statusBusy = false
     @State private var actionError: String?
     @State private var actionErrorTitle = ""
@@ -476,8 +477,9 @@ struct ThreadDetailView: View {
         .accessibilityIdentifier("comment-actions-\(c.id)")
     }
 
-    /// A Follow or Mute request is in flight. Their replies each set both states, so letting them
-    /// overlap could paint whichever reply landed last, not what the server applied last.
+    /// A Follow or Mute request is in flight. Each reply sets both states (Follow's by inference:
+    /// Follow unmutes, Unfollow mutes), so letting them overlap could paint whichever reply landed
+    /// last, not what the server applied last.
     private var rowBusy: Bool { followBusy || muteBusy }
 
     private func toggleMute(_ isMuted: Bool) {
@@ -491,10 +493,16 @@ struct ThreadDetailView: View {
                 guard currentID == id else { return }   // moved on to another topic meanwhile
                 muted = r.muted
                 rowChanges += 1
-                // the Follow toggle shows it at once (muting unfollows)
-                if following != nil, let f = r.following { following = f }
+                // The Follow toggle shows it at once: muting unfollows, whether or not the reply says so.
+                if following != nil { following = r.following ?? (r.muted ? false : following) }
                 bookmarkNotice = r.muted ? T("Muted: no notifications, and this thread is left out of your summaries.") : T("Unmuted.")
-            } catch { fail(isMuted ? T("Couldn’t unmute thread") : T("Couldn’t mute thread"), error) }
+            } catch {
+                guard currentID == id else { return }   // about a topic no longer shown
+                fail(isMuted ? T("Couldn’t unmute thread") : T("Couldn’t mute thread"), error)
+                // The server may have applied it anyway (an unclear reply, a timeout after the
+                // change): show its state rather than guess.
+                if (error as? DcampAPI.APIError)?.isAuthLost != true { await load() }
+            }
         }
     }
 
@@ -620,7 +628,8 @@ struct ThreadDetailView: View {
     private func fail(_ title: String, _ error: Error) {
         if let e = error as? DcampAPI.APIError, e.isAuthLost { Task { await session.authLost() }; return }
         actionErrorTitle = title
-        actionError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription
+        let message = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription
+        actionError = message == DcampAPI.unreadableReply ? T("Couldn’t read the reply from the server.") : message
     }
     private func toggleFollow() {
         guard let on = following, !rowBusy else { return }

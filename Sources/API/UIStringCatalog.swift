@@ -95,6 +95,7 @@ enum UIStringCatalog {
         "Couldn’t post",
         "Couldn’t read that photo. Try a different one.",
         "Couldn’t refresh thread",
+        "Couldn’t read the reply from the server.",
         "Couldn’t send",
         "Couldn’t send the report",
         "Couldn’t unmute",

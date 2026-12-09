@@ -178,7 +178,7 @@ extension DcampAPI {
         struct R: Codable { var following: FlexFlag? }
         let r: R = try await call("thread_follow", ["id": String(id), "follow": follow ? "1" : "0"])
         // Don't assume it did what was asked: report a reply we can't read as a failure.
-        guard let f = r.following else { throw APIError(message: "Couldn’t read the reply from the server.", code: "decode") }
+        guard let f = r.following else { throw APIError(message: Self.unreadableReply, code: "decode") }
         return f.on
     }
     func messageStatus(id: Int, status: String) async throws {   // status=deleted to soft-delete
@@ -242,15 +242,46 @@ extension DcampAPI {
 
     // MARK: - Mute a thread (the thread's ⋯ menu)
 
-    /// Mute / unmute a thread: no notifications, left out of your summaries. Returns the new
-    /// muted state, plus the Follow state when the server reports it (muting unfollows).
+    /// The message for a reply that doesn't confirm what was asked (ThreadDetailView translates it).
+    static let unreadableReply = "Couldn’t read the reply from the server."
+
+    /// Mute / unmute a thread: no notifications, left out of your summaries. Returns the
+    /// confirmed muted state (always `mute`) and the Follow state if the server reports it
+    /// (muting unfollows). Throws the server's error, or a `decode` APIError when the reply
+    /// doesn't confirm the requested state (see `muteReply`).
     func threadMute(messageID: Int, mute: Bool) async throws -> (muted: Bool, following: Bool?) {
-        struct R: Codable { var muted: FlexFlag?; var following: FlexFlag? }
-        let r: R = try await call("thread_mute", ["id": String(messageID), "mute": mute ? "1" : "0"])
-        // Don't assume it did what was asked: a reply without `muted`, or one that says the other
-        // state (FlexFlag reads an unrecognised value as off), is a failure, not a success to show.
-        guard let m = r.muted, m.on == mute else {
-            throw APIError(message: "Couldn’t read the reply from the server.", code: "decode")
+        let data = try await rawData("thread_mute", ["id": String(messageID), "mute": mute ? "1" : "0"])
+        return try Self.muteReply(data, requested: mute)
+    }
+
+    /// Read a `thread_mute` reply. Don't assume it did what was asked: `muted` must be there,
+    /// be a plain flag (true/false, 0/1, "0"/"1", "true"/"false") and say the requested state.
+    /// Anything else is a failure for an unmute too: a lenient read takes "yes" as off.
+    static func muteReply(_ data: Data, requested mute: Bool) throws -> (muted: Bool, following: Bool?) {
+        struct Flag: Decodable {
+            let on: Bool
+            init(from decoder: Decoder) throws {
+                let c = try decoder.singleValueContainer()
+                if let b = try? c.decode(Bool.self) { on = b; return }
+                if let i = try? c.decode(Int.self), i == 0 || i == 1 { on = i == 1; return }
+                switch try? c.decode(String.self) {
+                case "1", "true": on = true
+                case "0", "false": on = false
+                default: throw DecodingError.dataCorruptedError(in: c, debugDescription: "not a 0/1 flag")
+                }
+            }
+        }
+        struct R: Decodable {
+            var muted: Flag?, following: FlexFlag?
+            enum K: String, CodingKey { case muted, following }
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: K.self)
+                muted = try? c.decodeIfPresent(Flag.self, forKey: .muted)
+                following = try? c.decodeIfPresent(FlexFlag.self, forKey: .following)
+            }
+        }
+        guard let r = try? JSONDecoder().decode(R.self, from: data), let m = r.muted, m.on == mute else {
+            throw APIError(message: unreadableReply, code: "decode")
         }
         return (m.on, r.following?.on)
     }
