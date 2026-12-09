@@ -235,10 +235,14 @@ struct ThreadDetailView: View {
             jumpTo = nil
         }
         // As the bottom composer grows while typing, keep it (and the cursor) on screen
-        // instead of letting it run off the bottom of the page. Only reacts to GROWTH,
-        // so opening the thread never yanks the view down to the composer.
+        // instead of letting it run off the bottom of the page. Only reacts to GROWTH while
+        // the editor has the caret: a saved draft also re-reports a new height when the page
+        // is resized (rotation, a narrower Mac window) or the text size changes, and that
+        // must not pull a reader down to the composer.
         .onChange(of: composerModel.contentHeight) { _, h in
-            if h > prevComposerHeight + 1 { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("composer", anchor: .bottom) } }
+            if composerModel.editorFocused, h > prevComposerHeight + 1 {
+                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo("composer", anchor: .bottom) }
+            }
             prevComposerHeight = h
         }
         // The composer is the LAST thing in this scroll view, so the keyboard's safe-area

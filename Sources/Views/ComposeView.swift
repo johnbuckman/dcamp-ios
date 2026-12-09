@@ -62,7 +62,7 @@ struct ComposeView: View {
                     Divider()
                 }
                 ComposerWebView(model: model)
-                    .overlay(alignment: .top) { MentionOverlay(model: model).padding(.top, 52).padding(.horizontal, 8) }
+                    .overlay(alignment: .top) { MentionOverlay(model: model).padding(.top, model.toolbarHeight + 8).padding(.horizontal, 8) }
                     .overlay(alignment: .bottom) { if uploading || model.pendingUploads > 0 { uploadingBar } }
             }
             .navigationTitle(title)

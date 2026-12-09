@@ -883,7 +883,7 @@ struct DMThreadView: View {
                     Image(systemName: "lock").foregroundStyle(Color.dcMuted)
                     Text(T("You have read-only access — direct messages are for current Decent machine owners."))
                         .font(.footnote).foregroundStyle(Color.dcMuted)
-                        .fixedSize(horizontal: false, vertical: true)   // all of it at large sizes
+                        .fixedSize(horizontal: false, vertical: true)   // wrap and show all of it; never truncate at large sizes
                 }
                 .padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Color.dcBg)
             }
@@ -891,7 +891,7 @@ struct DMThreadView: View {
             if sessionStore.bcLinked, store.thread.bcSynced?.on == true {
                 Text(T("What you write will be cross-posted to Basecamp."))
                     .font(.caption).foregroundStyle(Color.dcMuted)
-                    .fixedSize(horizontal: false, vertical: true)   // was cut to "cross-posted t…" at large sizes
+                    .fixedSize(horizontal: false, vertical: true)   // wrap instead of truncating (was cut to "cross-posted t…")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16).padding(.bottom, 8)
                     .background(Color.dcBg)

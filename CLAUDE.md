@@ -144,6 +144,10 @@ are in Claude's private memory / ask John — deliberately not in this repo.
     `navigationDestination`s need `.modifier(DCTextSizePreference())`. UIKit can keep a presentation's
     environment apart from the presenter's, so a plain sheet silently ignores My settings → Text size.
     Custom point sizes use `dcFont(size:)` (scales with Dynamic Type), not `.font(.system(size:))`.
+    `dcFont` picks the curve by size: 19pt and up scales on a heading curve (Title 3 / Title /
+    Large Title), smaller sizes on Body, so use 19pt or more only for headings (or pass `relativeTo:`).
+    The inline composer is sized as toolbar + text from heights editor.html reports; never assume a
+    fixed toolbar height (44pt hid the text box at large sizes).
 17. **Mac Catalyst: held arrow and Delete keys don't repeat** (macOS 27, Apple bug).
     The system keeps reporting the held key (a `.stationary` press every ~85 ms) but
     UITextField and WebKit ignore it, even in a bare SwiftUI app. `ArrowKeyRepeat.swift` repeats

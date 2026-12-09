@@ -72,8 +72,8 @@
     // trix-editor's own scrollHeight = the rendered text height (excludes the toolbar).
     return Math.ceil(editorEl.scrollHeight || 0);
   }
-  // The toolbar's real height: its buttons grow with the text size, so Swift sizes the
-  // composer as toolbar + text instead of assuming 44pt (a large size hid the text area).
+  // The toolbar's rendered height. Its buttons are sized in em, so it grows with the text
+  // size; Swift adds it to the text height to size the inline composer.
   function toolbarHeight() {
     var tb = editorEl.toolbarElement;
     return tb ? Math.ceil(tb.getBoundingClientRect().height) : 0;
@@ -99,6 +99,8 @@
     post({ type: "change", html: input.value,
       length: editorEl.editor.getDocument().toString().trim().length, height: contentHeight(), toolbar: toolbarHeight() });
   };
+  // Re-report the heights after a resize (the text rewraps; the toolbar may change size).
+  // Swift ignores unchanged values, which ends the frame -> resize -> report loop.
   window.addEventListener("resize", function () {
     fitEditor();
     post({ type: "change", html: input.value,
