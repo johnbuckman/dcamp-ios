@@ -39,7 +39,7 @@ struct FindForumsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(b.name).dcFont(size: 16, weight: .semibold).foregroundStyle(Color.dcInk)
                             if let d = b.description, !d.isEmpty {
-                                Text(d).font(.footnote).foregroundStyle(Color.dcInkSoft).lineLimit(1)
+                                Text(d).dcFont(.footnote).foregroundStyle(Color.dcInkSoft).lineLimit(1)
                             }
                         }
                         Spacer()

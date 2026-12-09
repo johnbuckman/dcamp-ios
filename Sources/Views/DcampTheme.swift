@@ -66,18 +66,68 @@ enum TextSizePreference: String, CaseIterable, Identifiable {
     }
 }
 
+/// The Mac's text size: Dynamic Type overrides don't resize Catalyst text, so View ▸
+/// Bigger / Smaller / Default Font Size (⌘+ ⌘− ⌘0, like Terminal) scale the app's text
+/// directly (`dcTextScale`). Saved on this Mac only.
+enum MacTextSize {
+    static let key = "dcamp_mac_text_scale"
+    static let steps: [Double] = [0.8, 0.9, 1, 1.1, 1.2, 1.35, 1.5, 1.75, 2]
+    static func bigger(_ s: Double) -> Double? { steps.first { $0 > s + 0.001 } }
+    static func smaller(_ s: Double) -> Double? { steps.last { $0 < s - 0.001 } }
+}
+
+/// View ▸ Default Font Size / Bigger / Smaller. (⌘= also means Bigger: a hidden key
+/// command in AppDelegate's `buildMenu`, as a US keyboard needs ⇧ to type +.)
+struct MacTextSizeCommands: View {
+    @AppStorage(MacTextSize.key) private var scale = 1.0
+
+    var body: some View {
+        Divider()
+        Button(T("Default Font Size")) { scale = 1 }
+            .keyboardShortcut("0", modifiers: .command)
+            .disabled(scale == 1)
+        Button(T("Bigger")) { if let s = MacTextSize.bigger(scale) { scale = s } }
+            .keyboardShortcut("+", modifiers: .command)
+            .disabled(MacTextSize.bigger(scale) == nil)
+        Button(T("Smaller")) { if let s = MacTextSize.smaller(scale) { scale = s } }
+            .keyboardShortcut("-", modifiers: .command)
+            .disabled(MacTextSize.smaller(scale) == nil)
+        Divider()
+    }
+}
+
+private struct DCTextScaleKey: EnvironmentKey { static let defaultValue: CGFloat = 1 }
+extension EnvironmentValues {
+    /// The Mac's text size multiplier (always 1 on iOS, which uses Dynamic Type instead).
+    var dcTextScale: CGFloat {
+        get { self[DCTextScaleKey.self] }
+        set { self[DCTextScaleKey.self] = newValue }
+    }
+}
+
 struct DCTextSizePreference: ViewModifier {
     // Read the actual iOS setting, rather than a parent environment that may
     // already contain our override (or a presentation-time snapshot of it).
     @State private var systemSize = DynamicTypeSize(UIApplication.shared.preferredContentSizeCategory) ?? .large
     @AppStorage private var preferenceRaw: String
+    @AppStorage private var macScale: Double
 
     init(store: UserDefaults = .standard) {
         _preferenceRaw = AppStorage(wrappedValue: TextSizePreference.system.rawValue,
                                     "dcamp_text_size", store: store)
+        _macScale = AppStorage(wrappedValue: 1, MacTextSize.key, store: store)
     }
 
     func body(content: Content) -> some View {
+        #if targetEnvironment(macCatalyst)
+        let scale = CGFloat(macScale)
+        content
+            .environment(\.dcTextScale, scale)
+            // Text with no font of its own (list rows, buttons, pickers) scales too. Only
+            // when bigger or smaller: this also reaches section headers, which keep their own
+            // style at the default size, so Default looks exactly as before.
+            .font(scale == 1 ? nil : .system(size: UIFont.preferredFont(forTextStyle: .body).pointSize * scale))
+        #else
         content
             .dynamicTypeSize(TextSizePreference(rawValue: preferenceRaw)?.dynamicTypeSize ?? systemSize)
             .onAppear {
@@ -86,6 +136,7 @@ struct DCTextSizePreference: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: UIContentSizeCategory.didChangeNotification)) { _ in
                 systemSize = DynamicTypeSize(UIApplication.shared.preferredContentSizeCategory) ?? .large
             }
+        #endif
     }
 }
 
@@ -134,6 +185,12 @@ extension View {
         modifier(DCScaledFont(size: size, weight: weight, relativeTo: textStyle ?? dcTextStyle(forSize: size)))
     }
 
+    /// A text style (`.caption`, `.subheadline`…) that also follows the Mac's Text size
+    /// setting. Use it instead of `.font(.caption)`: on iOS it is exactly that.
+    func dcFont(_ style: Font.TextStyle, weight: Font.Weight? = nil) -> some View {
+        modifier(DCStyleFont(style: style, weight: weight))
+    }
+
     /// White rounded panel with dcamp's warm border + soft shadow.
     func dcCard(padding: CGFloat = 18) -> some View {
         self
@@ -164,6 +221,7 @@ func dcTextStyle(forSize size: CGFloat) -> Font.TextStyle {
 
 private struct DCScaledFont: ViewModifier {
     @ScaledMetric private var size: CGFloat
+    @Environment(\.dcTextScale) private var scale
     let weight: Font.Weight
 
     init(size: CGFloat, weight: Font.Weight, relativeTo textStyle: Font.TextStyle) {
@@ -172,8 +230,44 @@ private struct DCScaledFont: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content.font(.system(size: size, weight: weight))
+        content.font(.system(size: size * scale, weight: weight))
     }
+}
+
+private struct DCStyleFont: ViewModifier {
+    let style: Font.TextStyle
+    let weight: Font.Weight?
+    @Environment(\.dcTextScale) private var scale
+
+    func body(content: Content) -> some View {
+        #if targetEnvironment(macCatalyst)
+        // The style's size on the Mac, scaled: unchanged at the standard setting.
+        content.font(.system(size: UIFont.preferredFont(forTextStyle: style.uiKit).pointSize * scale,
+                             weight: weight ?? style.defaultWeight))
+        #else
+        content.font(.system(style, weight: weight))
+        #endif
+    }
+}
+
+private extension Font.TextStyle {
+    var uiKit: UIFont.TextStyle {
+        switch self {
+        case .largeTitle: .largeTitle
+        case .title: .title1
+        case .title2: .title2
+        case .title3: .title3
+        case .headline: .headline
+        case .subheadline: .subheadline
+        case .callout: .callout
+        case .footnote: .footnote
+        case .caption: .caption1
+        case .caption2: .caption2
+        default: .body
+        }
+    }
+    /// Headline is semibold by default; the rest regular.
+    var defaultWeight: Font.Weight { self == .headline ? .semibold : .regular }
 }
 
 // MARK: - Badges

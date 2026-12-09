@@ -74,9 +74,9 @@ struct NotificationsView: View {
                             Button { Task { await store.loadFeed() } } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
-                                    Text(T("Couldn't refresh recent activity")).font(.footnote.weight(.semibold))
+                                    Text(T("Couldn't refresh recent activity")).dcFont(.footnote, weight: .semibold)
                                     Spacer(minLength: 4)
-                                    Text(T("Try again")).font(.footnote.weight(.semibold)).foregroundStyle(Color.dcAccent)
+                                    Text(T("Try again")).dcFont(.footnote, weight: .semibold).foregroundStyle(Color.dcAccent)
                                 }
                             }
                             .buttonStyle(.plain)
@@ -85,7 +85,7 @@ struct NotificationsView: View {
                         }
                         ForEach(rows) { item in
                             if item.id == firstReadID {
-                                Text(T("Earlier")).font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                                Text(T("Earlier")).dcFont(.caption, weight: .bold).foregroundStyle(.secondary)
                                     .textCase(.uppercase).listRowSeparator(.hidden)
                             }
                             Button { open(item) } label: { ActivityRow(item: item) }
@@ -111,7 +111,7 @@ struct NotificationsView: View {
                         Divider()
                         Button { withAnimation { showAll = true } } label: {
                             Label(T("See all activity"), systemImage: "clock.arrow.circlepath")
-                                .font(.body.weight(.semibold)).foregroundStyle(Color.dcAccent)
+                                .dcFont(.body, weight: .semibold).foregroundStyle(Color.dcAccent)
                                 .frame(maxWidth: .infinity).padding(.vertical, 14)
                                 .contentShape(Rectangle())
                         }
@@ -179,25 +179,25 @@ struct ActivityRow: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 if item.kind == "mention" {
-                    Text(T("@mentioned you in:")).font(.caption.weight(.semibold)).foregroundStyle(Color(hex: "#7c3aed") ?? .purple)
+                    Text(T("@mentioned you in:")).dcFont(.caption, weight: .semibold).foregroundStyle(Color(hex: "#7c3aed") ?? .purple)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if !item.isRead { Circle().fill(Color.red).frame(width: 7, height: 7) }
-                    Text(PlainText.strip(title)).font(.subheadline.weight(.semibold)).lineLimit(2)
+                    Text(PlainText.strip(title)).dcFont(.subheadline, weight: .semibold).lineLimit(2)
                         .accessibilityIdentifier("notification-title-\(item.id)")
                     if item.moreCount > 0 {
                         Text("+\(item.moreCount) " + T("more"))
-                            .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                            .dcFont(.caption2, weight: .semibold).foregroundStyle(.secondary)
                             .padding(.horizontal, 6).padding(.vertical, 1)
                             .background(Color.secondary.opacity(0.12), in: Capsule())
                     }
                 }
                 if let p = item.preview, !p.isEmpty {
-                    Text(PlainText.strip(p)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                    Text(PlainText.strip(p)).dcFont(.footnote).foregroundStyle(.secondary).lineLimit(2)
                         .accessibilityIdentifier("notification-preview-\(item.id)")
                 }
                 Text(RelativeTime.string(item.createdAt) + ((item.actor?.name).map { " · " + $0 } ?? ""))
-                    .font(.caption2).foregroundStyle(.tertiary)
+                    .dcFont(.caption2).foregroundStyle(.tertiary)
                     .accessibilityIdentifier("notification-meta-\(item.id)")
             }
             Spacer(minLength: 0)
@@ -225,15 +225,15 @@ struct NotifRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 (Text(notif.actor?.name ?? T("Someone")).fontWeight(.semibold)
                  + Text(" \(notifKindLabel(notif))").foregroundColor(.secondary))
-                    .font(.subheadline)
+                    .dcFont(.subheadline)
                 if let preview = notif.preview, !preview.isEmpty {
                     Text(PlainText.strip(preview))
-                        .font(.footnote)
+                        .dcFont(.footnote)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
                 Text(RelativeTime.string(notif.createdAt))
-                    .font(.caption2).foregroundStyle(.tertiary)
+                    .dcFont(.caption2).foregroundStyle(.tertiary)
             }
             Spacer(minLength: 0)
         }

@@ -269,7 +269,9 @@ private struct ThreadTitle: View {
     let beside: CGFloat
 
     // Rendering and TextKit's float measurement must use the same scaled size.
-    @ScaledMetric(relativeTo: .body) private var fontSize: CGFloat = 18
+    @ScaledMetric(relativeTo: .body) private var scaledSize: CGFloat = 18
+    @Environment(\.dcTextScale) private var textScale
+    private var fontSize: CGFloat { scaledSize * textScale }
 
     var body: some View {
         if let narrowWidth {

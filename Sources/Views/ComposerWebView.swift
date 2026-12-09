@@ -360,7 +360,9 @@ private struct MentionListHeight: PreferenceKey {
 
 struct ComposerWebView: UIViewRepresentable {
     let model: ComposerModel
-    @ScaledMetric(relativeTo: .body) private var bodyFontSize: CGFloat = 17
+    @ScaledMetric(relativeTo: .body) private var scaledBodySize: CGFloat = 17
+    @Environment(\.dcTextScale) private var textScale
+    private var bodyFontSize: CGFloat { scaledBodySize * textScale }
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 

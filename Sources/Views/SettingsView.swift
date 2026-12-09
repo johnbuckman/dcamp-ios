@@ -196,7 +196,7 @@ struct SettingsView: View {
                 }
             }
             Text(T("Content and the interface appear in your language. Interface translations arrive as they’re added on the server."))
-                .font(.caption).foregroundStyle(Color.dcMuted)
+                .dcFont(.caption).foregroundStyle(Color.dcMuted)
         }
     }
 
@@ -213,12 +213,12 @@ struct SettingsView: View {
         Section {
             ForEach(kinds, id: \.0) { key, label in
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(label).font(.subheadline.weight(.medium))
+                    Text(label).dcFont(.subheadline, weight: .medium)
                     HStack(spacing: 18) {
                         Toggle(T("Popup"), isOn: popupBinding(key)).toggleStyle(.button).tint(.dcAccent)
                         Toggle(T("Email"), isOn: emailBinding(key)).toggleStyle(.button).tint(.dcAccent)
                     }
-                    .font(.caption)
+                    .dcFont(.caption)
                 }
                 .padding(.vertical, 2)
             }
@@ -328,7 +328,7 @@ struct TextSizeSettingsSection: View {
             }
             .accessibilityIdentifier("text-size-picker")
             VStack(alignment: .leading, spacing: 6) {
-                Text(T("Preview")).font(.caption).foregroundStyle(Color.dcMuted)
+                Text(T("Preview")).dcFont(.caption).foregroundStyle(Color.dcMuted)
                 Text(T("This is how messages will look."))
                     .dcFont(size: 16).foregroundStyle(Color.dcInk)
                     .fixedSize(horizontal: false, vertical: true)

@@ -147,7 +147,10 @@ are in Claude's private memory / ask John — deliberately not in this repo.
     and views inside sheets use `dcSheet` / `dcFullScreenCover`, and popover content and new
     `navigationDestination`s need `.modifier(DCTextSizePreference())`. UIKit can keep a presentation's
     environment apart from the presenter's, so a plain sheet silently ignores My settings → Text size.
-    Custom point sizes use `dcFont(size:)` (scales with Dynamic Type), not `.font(.system(size:))`.
+    Custom point sizes use `dcFont(size:)` (scales with Dynamic Type), not `.font(.system(size:))`,
+    and text styles use `dcFont(.caption)`, not `.font(.caption)`. **On the Mac** Dynamic Type overrides
+    don't resize text, so View ▸ Bigger / Smaller / Default Font Size (⌘+ ⌘= ⌘− ⌘0, `MacTextSize`)
+    set `dcTextScale`, which both `dcFont`s multiply by; a plain `.font(...)` won't scale there.
     `dcFont` picks the curve by size: 19pt and up scales on a heading curve (Title 3 / Title /
     Large Title), smaller sizes on Body, so use 19pt or more only for headings (or pass `relativeTo:`).
     The inline composer is sized as toolbar + text from heights editor.html reports; never assume a

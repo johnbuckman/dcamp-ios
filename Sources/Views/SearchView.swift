@@ -86,7 +86,7 @@ struct SearchView: View {
                                 MachineBadge(person: person).lineLimit(1).fixedSize()
                                 Spacer()
                                 if isExpert(person.id) {
-                                    Image(systemName: "star.fill").font(.caption2).foregroundStyle(Color.dcAccent)
+                                    Image(systemName: "star.fill").dcFont(.caption2).foregroundStyle(Color.dcAccent)
                                 }
                             }
                         }
@@ -240,7 +240,7 @@ struct SearchView: View {
             }
             if let ex = response.experts, !ex.isEmpty {
                 Toggle(isOn: $expertsOnly) { Text(T("Experts only")).dcFont(size: 13, weight: .semibold) }
-                    .toggleStyle(.button).tint(.dcAccent).font(.caption)
+                    .toggleStyle(.button).tint(.dcAccent).dcFont(.caption)
             }
         }
         .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))

@@ -161,7 +161,7 @@ struct ThreadDetailView: View {
                     }
                     if entryPosition == .bottom {
                         Label(T("No new messages"), systemImage: "checkmark.circle")
-                            .font(.subheadline).foregroundStyle(Color.dcMuted)
+                            .dcFont(.subheadline).foregroundStyle(Color.dcMuted)
                             .frame(maxWidth: .infinity).padding(.vertical, 8)
                             .accessibilityIdentifier("thread-caught-up")
                     }
@@ -199,7 +199,7 @@ struct ThreadDetailView: View {
         .errorAlert(actionErrorTitle, message: $actionError)
         .overlay(alignment: .bottom) {
             if let bookmarkNotice {
-                Text(bookmarkNotice).font(.subheadline.weight(.semibold))
+                Text(bookmarkNotice).dcFont(.subheadline, weight: .semibold)
                     .foregroundStyle(Color.dcInk).padding(12)
                     .background(Color.dcPanel, in: Capsule()).shadow(radius: 4).padding(12)
                     .accessibilityIdentifier("bookmark-notice")
@@ -584,7 +584,7 @@ struct ThreadDetailView: View {
             HStack(spacing: 8) {
                 Image(systemName: "lock").foregroundStyle(Color.dcMuted)
                 Text(T("You have read-only access — posting is for current Decent machine owners."))
-                    .font(.footnote).foregroundStyle(Color.dcMuted)
+                    .dcFont(.footnote).foregroundStyle(Color.dcMuted)
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .dcCard()

@@ -18,7 +18,7 @@ struct BookmarksView: View {
                     VStack(alignment: .leading, spacing: 10) { title; sidebarButton }
                 }
                 Text(T("Posts and comments you've saved, newest first. Only you can see them."))
-                    .font(.subheadline).foregroundStyle(Color.dcMuted)
+                    .dcFont(.subheadline).foregroundStyle(Color.dcMuted)
                 BookmarkListContent(list: store.all, onOpen: onOpen)
                     .padding(.horizontal, 6).padding(.vertical, 4)
                     .background(bookmarkPanel, in: RoundedRectangle(cornerRadius: 12))
@@ -39,7 +39,7 @@ struct BookmarksView: View {
 
     private var title: some View {
         Label(T("Bookmarks"), systemImage: "bookmark.fill")
-            .font(.title.bold()).foregroundStyle(Color.dcInk)
+            .dcFont(.title, weight: .bold).foregroundStyle(Color.dcInk)
     }
 
     @ViewBuilder private var sidebarButton: some View {
@@ -77,7 +77,7 @@ struct RecentBookmarksView: View {
                     onSeeAll(); dismiss()
                 } label: {
                     Label(T("See all bookmarks"), systemImage: "bookmark")
-                        .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity).padding(16)
+                        .dcFont(.subheadline, weight: .semibold).frame(maxWidth: .infinity).padding(16)
                 }
                 .accessibilityIdentifier("see-all-bookmarks")
             }
@@ -100,7 +100,7 @@ struct BookmarkSidebarView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label(T("Bookmarks"), systemImage: "bookmark.fill").font(.headline)
+                Label(T("Bookmarks"), systemImage: "bookmark.fill").dcFont(.headline)
                 Spacer()
                 Button { pin.clear() } label: { Image(systemName: "xmark.circle.fill") }
                     .accessibilityLabel(T("Hide sidebar"))
@@ -148,7 +148,7 @@ private struct BookmarkListContent: View {
                                 catch { mutationError = error.localizedDescription }
                             }
                         } label: {
-                            Image(systemName: "xmark").font(.subheadline)
+                            Image(systemName: "xmark").dcFont(.subheadline)
                                 .frame(width: 44, height: 44).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).foregroundStyle(Color.dcMuted)
@@ -160,8 +160,8 @@ private struct BookmarkListContent: View {
             }
             if let error = list.error {
                 VStack(spacing: 8) {
-                    Text(T("Couldn't load your bookmarks")).font(.headline)
-                    Text(error).font(.footnote).foregroundStyle(Color.dcMuted)
+                    Text(T("Couldn't load your bookmarks")).dcFont(.headline)
+                    Text(error).dcFont(.footnote).foregroundStyle(Color.dcMuted)
                     Button(T("Try again")) { Task { await store.load(list) } }
                 }
                 .padding(20).frame(maxWidth: .infinity)
@@ -196,12 +196,12 @@ private struct BookmarkRow: View {
         HStack(alignment: .top, spacing: 12) {
             Avatar(person: item.author, size: 38)
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.dcLink)
+                Text(title).dcFont(.subheadline, weight: .semibold).foregroundStyle(Color.dcLink)
                     .fixedSize(horizontal: false, vertical: true)
                 if let snippet = item.snippet, !snippet.isEmpty {
-                    Text(snippet).font(.footnote).foregroundStyle(Color.dcInkSoft).lineLimit(2)
+                    Text(snippet).dcFont(.footnote).foregroundStyle(Color.dcInkSoft).lineLimit(2)
                 }
-                Text(metadata).font(.caption).foregroundStyle(Color.dcMuted)
+                Text(metadata).dcFont(.caption).foregroundStyle(Color.dcMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

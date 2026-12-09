@@ -6,7 +6,26 @@ extension Notification.Name {
     static let dcampOpenRoute = Notification.Name("dcampOpenRoute")
 }
 
-final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+// A UIResponder (not just NSObject) so the Mac menu bar asks it for `buildMenu`.
+final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+
+    #if targetEnvironment(macCatalyst)
+    /// ⌘= as well as ⌘+ for View ▸ Bigger, hidden like Terminal's: on a US keyboard + needs ⇧.
+    /// (Checked on a real Mac: a hidden key command still fires here.)
+    override func buildMenu(with builder: UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard builder.system == .main else { return }
+        let bigger = UIKeyCommand(input: "=", modifierFlags: .command, action: #selector(dcTextBigger(_:)))
+        bigger.attributes = .hidden
+        builder.insertChild(UIMenu(options: .displayInline, children: [bigger]), atEndOfMenu: .view)
+    }
+
+    @objc func dcTextBigger(_ sender: Any?) {
+        let defaults = UserDefaults.standard
+        let now = defaults.object(forKey: MacTextSize.key) as? Double ?? 1
+        if let next = MacTextSize.bigger(now) { defaults.set(next, forKey: MacTextSize.key) }
+    }
+    #endif
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {

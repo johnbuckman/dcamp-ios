@@ -20,5 +20,8 @@ struct DcampApp: App {
                 .task { await session.start() }
                 .onOpenURL { url in router.handle(url: url) }
         }
+        #if targetEnvironment(macCatalyst)
+        .commands { CommandGroup(after: .toolbar) { MacTextSizeCommands() } }
+        #endif
     }
 }

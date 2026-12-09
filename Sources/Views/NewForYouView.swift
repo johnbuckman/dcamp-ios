@@ -160,7 +160,7 @@ struct NewForYouView: View {
                     // Some of New loaded (say mentions and DMs) and some didn't.
                     Label(T("Couldn't load all of New.") + " " + error + " " + T("Try again"),
                           systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .dcFont(.footnote).foregroundStyle(.secondary)
                 }
                 .listRowBackground(Color.clear)
                 .accessibilityIdentifier("new-retry")
@@ -254,15 +254,15 @@ struct NewForYouRow: View {
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                Text(title).dcFont(.subheadline, weight: .semibold).lineLimit(2)
                 if let mention = mentionLine {
-                    Text(mention).font(.footnote.weight(.semibold))
+                    Text(mention).dcFont(.footnote, weight: .semibold)
                         .foregroundStyle(Color(hex: Self.mentionHex) ?? .purple).lineLimit(1)
                 }
                 if let p = preview, !p.isEmpty {
-                    Text(p).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                    Text(p).dcFont(.footnote).foregroundStyle(.secondary).lineLimit(2)
                 }
-                Text(meta).font(.caption2).foregroundStyle(.tertiary)
+                Text(meta).dcFont(.caption2).foregroundStyle(.tertiary)
             }
             Spacer(minLength: 0)
             UnreadPip(count: unread, color: .red, fontSize: 12)
@@ -359,7 +359,7 @@ struct NewForYouSidebarView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text(T("New")).font(.headline).foregroundStyle(Color.dcInk)
+                Text(T("New")).dcFont(.headline).foregroundStyle(Color.dcInk)
                 if store.count > 0 { UnreadPip(count: store.count, color: .red, fontSize: 12) }
                 Spacer()
                 if (!rows.isEmpty || store.canLoadMore) && store.snapshot != nil {
@@ -425,7 +425,7 @@ struct NewForYouSidebarView: View {
                     Button { Task { await store.load() } } label: {
                         Label(T("Couldn't load all of New.") + " " + error + " " + T("Try again"),
                               systemImage: "exclamationmark.triangle")
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .dcFont(.footnote).foregroundStyle(.secondary)
                     }
                     .listRowBackground(Color.clear)
                 }
@@ -515,9 +515,9 @@ struct NewForYouInlinePanel: View {
                     Text(T("Couldn't load New") + ": " + error)
                     Button(T("Try again")) { Task { await store.load() } }
                 }
-                .font(.footnote).foregroundStyle(Color.dcMuted)
+                .dcFont(.footnote).foregroundStyle(Color.dcMuted)
             } else if store.isCaughtUp && !store.loading {
-                Text(T("You’re all caught up")).font(.footnote).foregroundStyle(Color.dcMuted)
+                Text(T("You’re all caught up")).dcFont(.footnote).foregroundStyle(Color.dcMuted)
                     .frame(maxWidth: .infinity).padding(.vertical, 12)
             } else {
                 ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20)
@@ -528,7 +528,7 @@ struct NewForYouInlinePanel: View {
                     Button { Task { await store.load() } } label: {
                         Label(T("Couldn't load all of New.") + " " + error + " " + T("Try again"),
                               systemImage: "exclamationmark.triangle")
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .dcFont(.footnote).foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain).padding(.bottom, 8)
                 }
