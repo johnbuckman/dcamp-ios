@@ -30,6 +30,7 @@ struct MainView: View {
     @State private var showHelp = false
     @State private var rootPresenter = RootPresenter()   // sheets of pushed screens on the Mac (gotcha 15)
     @State private var newStore = NewForYouStore()
+    @State private var sidebarOpened: Dest?    // the screen the docked New panel opened last
 
     var body: some View {
         VStack(spacing: 0) {
@@ -38,6 +39,9 @@ struct MainView: View {
             if hSize == .regular && summaryPin.visible {
                 Group {
                     if summaryPin.bookmarks { BookmarkSidebarView(onOpen: openBookmark) }
+                    else if summaryPin.newForYou {
+                        NewForYouSidebarView(store: newStore, pathDepth: path.count) { openNewEntry($0, fromSidebar: true) }
+                    }
                     else { SummarySidebarView() }
                 }.frame(width: 340)
                 Divider()
@@ -119,9 +123,9 @@ struct MainView: View {
 
     private var stack: some View {
         NavigationStack(path: $path) {
-            ForumsHomeView(path: $path, activityUnread: notifStore.unread, openActivity: { notifsShowAll = true; showNotifs = true },
-                           newCount: newStore.count, openNew: { path.append(.newForYou) },
-                           refreshNew: { await newStore.refreshCount() })
+            ForumsHomeView(path: $path,
+                           newCount: newStore.count, refreshNew: { await newStore.refreshCount() },
+                           newStore: newStore, openNewEntry: { openNewEntry($0) })
                 .navigationDestination(for: Dest.self) { dest in
                     destination(dest).dcWideBack().modifier(DCTextSizePreference())
                         .toolbar {
@@ -154,7 +158,7 @@ struct MainView: View {
         case .search: SearchView(path: $path)
         case .find: FindForumsView()
         case .bookmarks: BookmarksView(onOpen: openBookmark)
-        case .newForYou: NewForYouView(store: newStore, path: $path, openRoute: openRoute)
+        case .newForYou: NewForYouView(store: newStore, path: $path, openRoute: openRoute) { openNewEntry($0) }
         case .reactions: ReactionsView(onOpen: openRoute) { Task { await notifStore.refreshUnread() } }
         }
     }
@@ -193,6 +197,22 @@ struct MainView: View {
         } else {
             path.append(.bookmarks)
         }
+    }
+
+    /// Open a row of New (the page or the docked panel): a topic at its first unread reply,
+    /// a mention's route, a DM, or the Reactions page (which clears the roundup itself).
+    /// From the docked panel, a row replaces the screen the panel opened last (if it's still
+    /// on top), so working down the list doesn't stack topics: Back goes home.
+    private func openNewEntry(_ item: NewForYouEntry, fromSidebar: Bool = false) {
+        newStore.noteOpened(item)
+        if fromSidebar, let last = sidebarOpened, path.last == last { path.removeLast() }
+        switch item {
+        case .topic(let t, _): path.append(t.destination)
+        case .mention(let m): openRoute(m.route ?? "")
+        case .dm(let d): path.append(.dm(d.id))
+        case .reactions: path.append(.reactions)
+        }
+        sidebarOpened = fromSidebar ? path.last : nil
     }
 
     private func openBookmark(_ item: BookmarkItem) {
@@ -248,11 +268,12 @@ struct MainView: View {
             else if screen == "bell" { notifsShowAll = false; showNotifs = true }
             else if screen == "activity" { notifsShowAll = true; showNotifs = true }
             else if screen == "new" { path = [.newForYou] }
+            else if screen == "new-sidebar" { summaryPin.clear(); summaryPin.newForYou = true; summaryPin.title = "New" }
             else if screen == "anchored-navigation" {
                 router.threadSiblings = [100, 101]
                 path = [.comment(100, 12)]
             }
-            else if screen != "home" && screen != "bell" && screen != "activity" { path = [.bookmarks] }
+            else if screen != "home" && screen != "bell" && screen != "activity" && screen != "new-sidebar" { path = [.bookmarks] }
             return
         }
         #endif

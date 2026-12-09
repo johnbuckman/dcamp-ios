@@ -12,6 +12,11 @@ struct NewForYouView: View {
     @Binding var path: [Dest]
     /// Opens a mention's route (a topic, or the Chat Room).
     var openRoute: (String) -> Void
+    /// Opens a row (MainView.openNewEntry, shared with the docked panel).
+    var onOpen: (NewForYouEntry) -> Void
+
+    @Environment(SummaryPin.self) private var pin
+    @Environment(\.horizontalSizeClass) private var hSize
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var reclaimFocus = 0
@@ -80,6 +85,7 @@ struct NewForYouView: View {
                 .accessibilityIdentifier("new-title")
             if store.count > 0 { UnreadPip(count: store.count, color: .red, fontSize: 13) }
             Spacer()
+            sidebarButton
             if (!rows.isEmpty || store.canLoadMore) && store.snapshot != nil {
                 Button { Task { await store.markAll() } } label: {
                     HStack(spacing: 6) { Image(systemName: "checkmark"); Text(T("Mark all read")) }
@@ -113,7 +119,17 @@ struct NewForYouView: View {
         }
     }
 
+    // The list fills the window, so its scroll bar is at the window's edge (on a wide
+    // Mac window it sat beside the column); side margins keep the rows in the column.
     private var list: some View {
+        GeometryReader { g in
+            rowsList
+                .contentMargins(.horizontal, max(0, (g.size.width - DC.maxContentWidth) / 2), for: .scrollContent)
+                .contentMargins(.horizontal, 0, for: .scrollIndicators)
+        }
+    }
+
+    private var rowsList: some View {
         List {
             header
                 .listRowSeparator(.hidden)
@@ -153,7 +169,6 @@ struct NewForYouView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .dcColumn()
         .refreshable { await store.load() }
         .animation(.default, value: rows.map(\.id))
     }
@@ -163,13 +178,24 @@ struct NewForYouView: View {
         reclaimFocus += 1      // keep ⌘Z / shake pointed at this page's undo
     }
 
-    private func open(_ item: NewForYouEntry) {
-        store.noteOpened(item)
-        switch item {
-        case .topic(let t, _): path.append(t.destination)
-        case .mention(let m): openRoute(m.route ?? "")
-        case .dm(let d): path.append(.dm(d.id))
-        case .reactions: path.append(.reactions)      // the page clears the roundup itself
+    private func open(_ item: NewForYouEntry) { onOpen(item) }
+
+    /// iPad/Mac: dock New on the left, like a pinned summary or Bookmarks. The page closes
+    /// (leaving sends its held marks), so the list isn't shown twice.
+    @ViewBuilder private var sidebarButton: some View {
+        if hSize == .regular {
+            Button {
+                pin.clear(); pin.newForYou = true; pin.title = T("New")
+                if path.last == .newForYou { path.removeLast() }
+            } label: {
+                Label(T("Show in sidebar"), systemImage: "sidebar.left")
+                    .dcFont(size: 14, weight: .semibold).foregroundStyle(Color.dcInk)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(Color.dcPanel, in: Capsule())
+                    .overlay(Capsule().stroke(Color.dcLineStrong, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("new-pin-sidebar")
         }
     }
 }
@@ -292,5 +318,213 @@ struct NewForYouRow: View {
         case .reactions(let r): parts = [r.createdAt.map(RelativeTime.string), r.actor?.name]
         }
         return parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+/// New docked on the left (iPad/Mac), from the page's "Show in sidebar", like a pinned
+/// summary or Bookmarks. Rows open on the right and leave the panel at once, so you can
+/// work down the list while it stays put. A mark (swipe or right-click) is sent at once:
+/// there's no page to leave, so nothing is held for undo here.
+struct NewForYouSidebarView: View {
+    let store: NewForYouStore
+    /// How deep the main stack is: going back (a topic closed) re-reads the list.
+    let pathDepth: Int
+    var onOpen: (NewForYouEntry) -> Void
+
+    @Environment(SummaryPin.self) private var pin
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var rows: [NewForYouEntry] { store.sidebarEntries }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(T("New")).font(.headline).foregroundStyle(Color.dcInk)
+                if store.count > 0 { UnreadPip(count: store.count, color: .red, fontSize: 12) }
+                Spacer()
+                if (!rows.isEmpty || store.canLoadMore) && store.snapshot != nil {
+                    Button { Task { await store.markAll() } } label: { Image(systemName: "checkmark.circle") }
+                        .disabled(store.loading)
+                        .help(T("Mark all read"))
+                        .accessibilityLabel(T("Mark all read"))
+                        .accessibilityIdentifier("new-sidebar-mark-all")
+                }
+                Button { pin.clear() } label: { Image(systemName: "xmark.circle.fill") }
+                    .accessibilityLabel(T("Hide sidebar"))
+                    .accessibilityIdentifier("new-sidebar-close")
+            }
+            .foregroundStyle(Color.dcMuted).padding(12)
+            Divider()
+            content
+        }
+        .background(Color.dcPanel)
+        .task { if store.loaded { await store.refreshInPlace() } else { await store.load() } }
+        .onChange(of: pathDepth) { old, new in
+            if new < old { Task { await store.refreshInPlace() } }   // back from a topic
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await store.refreshInPlace() } }
+        }
+        .onDisappear { store.clearKept() }
+        .accessibilityIdentifier("new-sidebar")
+    }
+
+    @ViewBuilder private var content: some View {
+        if rows.isEmpty && !store.canLoadMore {
+            Group {
+                if let error = store.loadError, !store.loading {
+                    ContentUnavailableView {
+                        Label(T("Couldn't load New"), systemImage: "exclamationmark.triangle")
+                    } description: { Text(error) } actions: {
+                        Button(T("Try again")) { Task { await store.load() } }
+                    }
+                } else if store.isCaughtUp && !store.loading {
+                    ContentUnavailableView(T("You’re all caught up"), systemImage: "checkmark.circle")
+                } else {
+                    ProgressView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            List {
+                if let error = store.loadError {
+                    Button { Task { await store.load() } } label: {
+                        Label(T("Couldn't load all of New.") + " " + error + " " + T("Try again"),
+                              systemImage: "exclamationmark.triangle")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .listRowBackground(Color.clear)
+                }
+                ForEach(rows) { item in
+                    Button { store.keep(item); onOpen(item) } label: { NewForYouRow(entry: item) }
+                        .buttonStyle(.plain)
+                        // the opened row stays, highlighted, until another is opened
+                        .listRowBackground(store.keptEntry?.id == item.id ? Color.dcAccent.opacity(0.14) : Color.clear)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 22))   // room for the scroll bar beside the count
+                        .accessibilityIdentifier("sidebar-" + NewForYouRow.testID(item))
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button { markNow(item) } label: { Label(T("Mark read"), systemImage: "checkmark") }
+                                .tint(Color.dcAccent)
+                        }
+                        .contextMenu {
+                            Button { markNow(item) } label: { Label(T("Mark read"), systemImage: "checkmark") }
+                        }
+                }
+                if store.canLoadMore {
+                    Button { Task { await store.loadMore() } } label: {
+                        HStack { Spacer(); Label(T("Load more"), systemImage: "chevron.down"); Spacer() }
+                    }
+                    .listRowBackground(Color.clear)
+                    .disabled(store.loadingMore || store.loading)
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .refreshable { await store.load() }
+            .animation(.default, value: rows.map(\.id))
+        }
+    }
+
+    /// Hide the row and send its mark now (a failure brings it back and shows an alert).
+    private func markNow(_ item: NewForYouEntry) {
+        store.mark(item)
+        Task { await store.flush() }
+    }
+}
+
+/// New expanded under its pill on the home page, like the summary under "Show summary".
+/// Rows open the topic, DM or mention; coming back home, an opened row is gone. A mark
+/// (long-press or right-click) is sent at once. On iPad/Mac, "Show in sidebar" docks it.
+struct NewForYouInlinePanel: View {
+    let store: NewForYouStore
+    var onOpen: (NewForYouEntry) -> Void
+    /// Docked: the panel closes and New shows on the left.
+    var onDock: () -> Void
+
+    @Environment(\.horizontalSizeClass) private var hSize
+
+    private var rows: [NewForYouEntry] { store.visibleEntries }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Text(T("New")).dcFont(size: 13, weight: .semibold).foregroundStyle(Color.dcMuted)
+                Spacer()
+                if hSize == .regular {
+                    Button(action: onDock) { Label(T("Show in sidebar"), systemImage: "sidebar.left") }
+                        .dcFont(size: 13)
+                        .accessibilityIdentifier("new-pin-sidebar")
+                }
+                if (!rows.isEmpty || store.canLoadMore) && store.snapshot != nil {
+                    Button { Task { await store.markAll() } } label: { Label(T("Mark all read"), systemImage: "checkmark") }
+                        .dcFont(size: 13)
+                        .disabled(store.loading)
+                        .accessibilityIdentifier("new-mark-all")
+                }
+            }
+            content
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.dcPanel, in: RoundedRectangle(cornerRadius: DC.radius))
+        .overlay(RoundedRectangle(cornerRadius: DC.radius).stroke(Color.dcLine, lineWidth: 1))
+        // runs again each time home reappears (back from a topic): re-read in place
+        .task { if store.loaded { await store.refreshInPlace() } else { await store.load() } }
+        .accessibilityIdentifier("new-inline")
+    }
+
+    @ViewBuilder private var content: some View {
+        if rows.isEmpty && !store.canLoadMore {
+            if let error = store.loadError, !store.loading {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle")
+                    Text(T("Couldn't load New") + ": " + error)
+                    Button(T("Try again")) { Task { await store.load() } }
+                }
+                .font(.footnote).foregroundStyle(Color.dcMuted)
+            } else if store.isCaughtUp && !store.loading {
+                Text(T("You’re all caught up")).font(.footnote).foregroundStyle(Color.dcMuted)
+                    .frame(maxWidth: .infinity).padding(.vertical, 12)
+            } else {
+                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                if let error = store.loadError {
+                    Button { Task { await store.load() } } label: {
+                        Label(T("Couldn't load all of New.") + " " + error + " " + T("Try again"),
+                              systemImage: "exclamationmark.triangle")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain).padding(.bottom, 8)
+                }
+                ForEach(rows) { item in
+                    if item.id != rows.first?.id { Divider() }
+                    Button { onOpen(item) } label: {
+                        NewForYouRow(entry: item).padding(.vertical, 8).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("inline-" + NewForYouRow.testID(item))
+                    .contextMenu {
+                        Button { markNow(item) } label: { Label(T("Mark read"), systemImage: "checkmark") }
+                    }
+                }
+                if store.canLoadMore {
+                    Divider()
+                    Button { Task { await store.loadMore() } } label: {
+                        HStack { Spacer(); Label(T("Load more"), systemImage: "chevron.down"); Spacer() }
+                            .padding(.vertical, 10).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).foregroundStyle(Color.dcAccent)
+                    .disabled(store.loadingMore || store.loading)
+                }
+            }
+            .animation(.default, value: rows.map(\.id))
+        }
+    }
+
+    private func markNow(_ item: NewForYouEntry) {
+        store.mark(item)
+        Task { await store.flush() }
     }
 }

@@ -102,6 +102,28 @@ final class NewForYouStore {
     /// Rows to show: all but held, in-flight and just-opened ones.
     var visibleEntries: [NewForYouEntry] { entries.filter { !isHidden($0) } }
 
+    /// The docked panel's opened row. It stays where it was, highlighted, until another
+    /// row is opened from the panel (so what's on the right keeps its context), even
+    /// after a refresh no longer lists it.
+    private(set) var keptEntry: NewForYouEntry?
+    private var keptIndex = 0
+
+    /// Rows for the docked panel: the visible ones, with the opened row kept in place.
+    var sidebarEntries: [NewForYouEntry] {
+        var v = visibleEntries
+        if let k = keptEntry, !v.contains(where: { $0.id == k.id }) { v.insert(k, at: min(keptIndex, v.count)) }
+        return v
+    }
+
+    /// Keep `e` in the docked panel (call before opening it there); the row kept before goes.
+    func keep(_ e: NewForYouEntry) {
+        // its place among the rows that stay (the row kept before is about to go)
+        keptIndex = visibleEntries.firstIndex { $0.id == e.id } ?? 0
+        keptEntry = e
+    }
+
+    func clearKept() { keptEntry = nil }
+
     /// The topic rows that show.
     var visibleRows: [NewForYouItem] {
         rows.filter { !isHidden(.topic($0, mentions: [])) }
@@ -257,6 +279,7 @@ final class NewForYouStore {
 
     /// Hide a row and hold its mark until the next flush. Undoable.
     func mark(_ e: NewForYouEntry) {
+        if keptEntry?.id == e.id { keptEntry = nil }
         guard !held.contains(where: { $0.id == e.id }), !inFlight.contains(e.id) else { return }
         held.append(e)
         undoManager.beginUndoGrouping()
@@ -330,6 +353,7 @@ final class NewForYouStore {
     /// The page's Mark all read: topics up to the first page's snapshot, every unread
     /// mention found, every DM listed, and the reaction roundup.
     func markAll() async {
+        keptEntry = nil
         await flush()
         guard let snapshot else { return }
         generation += 1                                  // drop any load still answering
@@ -361,6 +385,7 @@ final class NewForYouStore {
     /// to it. (That menu clears the bell and DMs itself, with `mark_read`, then
     /// re-reads the count.) Throws so the caller can say the New part failed.
     func markEverything() async throws {
+        keptEntry = nil
         if let failed = await flush() {
             actionError = nil                            // the caller reports it
             throw DcampAPI.APIError(message: failed, code: "flush")
