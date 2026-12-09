@@ -39,6 +39,10 @@ actor BookmarkFixtureServer {
     /// The last dm_invite's `days` (the picker's "see N days" field).
     private(set) var lastInviteDays: String?
     private var chatPolls = 0
+    /// Mute-thread tests: per-thread state, like the server's single follow/mute row
+    /// (Follow unmutes, Unfollow and Mute unfollow). Threads start followed and unmuted.
+    private var following: [Int: Bool] = [:]
+    private var muted: [Int: Bool] = [:]
 
     init() {
         items = BookmarkFixture.mode == "empty" ? [] : [BookmarkFixture.item(), BookmarkFixture.item(commentID: 12)] +
@@ -81,11 +85,27 @@ actor BookmarkFixtureServer {
             let collapsed = mid != 101 && params["c"] == nil && params["all"] != "1"
             let state = ThreadBookmarks(m: items.contains { $0.messageId == mid && $0.commentId == 0 } ? 1 : 0,
                                         c: items.filter { $0.messageId == mid && $0.commentId > 0 }.map(\.commentId))
-            return try encoder.encode(MessageResponse(ok: true, lastVisit: mid == 101 ? 1_790_000_035 : nil, bookmarks: state,
+            var resp = MessageResponse(ok: true, lastVisit: mid == 101 ? 1_790_000_035 : nil, bookmarks: state,
                 message: MessageDetail(id: mid, projectId: 1, subject: "Bookmark test thread", createdAt: 1_789_000_000,
                                        commentCount: count, body: "<p>A post for testing the bookmark menu.</p>", author: BookmarkFixture.author),
                 comments: collapsed ? Array(comments.prefix(5)) + Array(comments.suffix(5)) : comments,
-                collapsed: collapsed ? 1 : 0, total: count, head: 5, tail: 5))
+                collapsed: collapsed ? 1 : 0, total: count, head: 5, tail: 5)
+            resp.following = FlexFlag(following[mid] ?? true)
+            resp.muted = FlexFlag(muted[mid] ?? false)
+            return try encoder.encode(resp)
+        case "thread_mute":
+            if BookmarkFixture.mode == "write-error" { throw failure() }
+            if BookmarkFixture.mode == "mute-bad-reply" { return Data(#"{"ok":true}"#.utf8) }   // no `muted`
+            guard let mid = Int(params["id"] ?? ""), let m = params["mute"], ["0", "1"].contains(m) else { throw failure() }
+            muted[mid] = m == "1"
+            if m == "1" { following[mid] = false }
+            return try JSONSerialization.data(withJSONObject: ["ok": true, "muted": m == "1" ? 1 : 0,
+                                                               "following": (following[mid] ?? true) ? 1 : 0])
+        case "thread_follow":
+            guard let mid = Int(params["id"] ?? ""), let fl = params["follow"], ["0", "1"].contains(fl) else { throw failure() }
+            following[mid] = fl == "1"
+            muted[mid] = fl == "0"
+            return try JSONSerialization.data(withJSONObject: ["ok": true, "following": fl == "1" ? 1 : 0])
         case "home_summary_info":
             return Data(#"{"ok":true,"hours":30,"first":false}"#.utf8)   // last visit 30 h ago → 2 days
         case "home_summary":

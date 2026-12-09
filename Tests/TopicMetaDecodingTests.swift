@@ -26,6 +26,22 @@ final class TopicMetaDecodingTests: XCTestCase {
         XCTAssertEqual(try decode(topic(following: "[]"), as: MessageResponse.self).following?.on, false)
     }
 
+    private func topic(muted: String) -> String {
+        #"{"ok":true,"message":{"id":7,"project_id":4,"subject":"Grinder"},"comments":[]"#
+            + (muted.isEmpty ? "" : #","muted":\#(muted)"#) + "}"
+    }
+
+    /// `muted` (Mute thread) is read leniently too: the app used to decode it as a strict Int,
+    /// so a `true` from the server would have failed the whole topic.
+    func testMutedAcceptsIntBoolStringOrAbsent() throws {
+        XCTAssertEqual(try decode(topic(muted: "1"), as: MessageResponse.self).muted?.on, true)
+        XCTAssertEqual(try decode(topic(muted: "0"), as: MessageResponse.self).muted?.on, false)
+        XCTAssertEqual(try decode(topic(muted: "true"), as: MessageResponse.self).muted?.on, true)
+        XCTAssertEqual(try decode(topic(muted: #""1""#), as: MessageResponse.self).muted?.on, true)
+        XCTAssertNil(try decode(topic(muted: ""), as: MessageResponse.self).muted, "older server: no Mute item")
+        XCTAssertNil(try decode(topic(muted: "null"), as: MessageResponse.self).muted)
+    }
+
     func testTopicCarriesItsCategory() throws {
         let m = try decode(topic(following: ""), as: MessageResponse.self).message
         XCTAssertEqual(m.categoryName, "Solved")

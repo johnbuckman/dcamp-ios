@@ -242,12 +242,17 @@ extension DcampAPI {
 
     // MARK: - Mute a thread (the thread's ⋯ menu)
 
-    /// Mute / unmute a thread: no notifications, left out of your summaries.
-    /// Returns the new muted + following state, or nil if the call failed.
-    func threadMute(messageID: Int, mute: Bool) async -> (muted: Bool, following: Bool)? {
-        struct R: Codable { var muted: Int?; var following: Int? }
-        guard let r: R = try? await call("thread_mute", ["id": String(messageID), "mute": mute ? "1" : "0"]) else { return nil }
-        return (r.muted == 1, r.following == 1)
+    /// Mute / unmute a thread: no notifications, left out of your summaries. Returns the new
+    /// muted state, plus the Follow state when the server reports it (muting unfollows).
+    func threadMute(messageID: Int, mute: Bool) async throws -> (muted: Bool, following: Bool?) {
+        struct R: Codable { var muted: FlexFlag?; var following: FlexFlag? }
+        let r: R = try await call("thread_mute", ["id": String(messageID), "mute": mute ? "1" : "0"])
+        // Don't assume it did what was asked: a reply without `muted`, or one that says the other
+        // state (FlexFlag reads an unrecognised value as off), is a failure, not a success to show.
+        guard let m = r.muted, m.on == mute else {
+            throw APIError(message: "Couldn’t read the reply from the server.", code: "decode")
+        }
+        return (m.on, r.following?.on)
     }
 
     // MARK: - Mark all read (home card unread-count menu)
