@@ -31,6 +31,26 @@ final class SearchControlsTests: XCTestCase {
         XCTAssertFalse(SearchView.byExpert(hit(nil), experts: [3, 4], me: 9))
     }
 
+    /// dcamp.js visible(r): authors and forums filter; chat/DMs (no forum) always pass the
+    /// forum filter; Experts only ignores the picked authors.
+    func testFiltersMatchTheWeb() {
+        func hit(_ author: Int, forum: Int?) -> SearchHit {
+            var h = SearchHit(); h.author = Person(id: author, name: "x"); h.forumId = forum; return h
+        }
+        let ok = { (h: SearchHit, f: Set<Int>, p: Set<Int>, ex: Bool) in
+            SearchView.passes(h, forums: f, people: p, expertsOnly: ex, experts: [3], me: 9)
+        }
+        XCTAssertTrue(ok(hit(5, forum: 1), [], [], false), "nothing picked: everything")
+        XCTAssertFalse(ok(hit(5, forum: 1), [], [6], false))
+        XCTAssertTrue(ok(hit(5, forum: 1), [], [5, 6], false), "several authors")
+        XCTAssertFalse(ok(hit(5, forum: 1), [2], [], false))
+        XCTAssertTrue(ok(hit(5, forum: 1), [1, 2], [], false), "several forums")
+        XCTAssertTrue(ok(hit(5, forum: 0), [2], [], false), "chat/DM has no forum: always passes")
+        XCTAssertTrue(ok(hit(5, forum: nil), [2], [], false))
+        XCTAssertFalse(ok(hit(5, forum: 1), [], [5], true), "experts only ignores picked authors")
+        XCTAssertTrue(ok(hit(3, forum: 1), [], [5], true))
+    }
+
     func testDerekWaitsAboutThreeMinutes() {
         XCTAssertGreaterThanOrEqual(Double(SearchView.derekPolls) * 0.7, 180)
     }

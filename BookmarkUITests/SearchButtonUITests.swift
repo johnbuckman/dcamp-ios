@@ -13,7 +13,7 @@ final class SearchButtonUITests: XCTestCase {
 
     private func assertSearchOpen(_ app: XCUIApplication) {
         // (Not the "Search" title: iOS hides it while the search field is active.)
-        let field = app.searchFields["Search dcamp"]
+        let field = app.searchFields["Search messages, comments, chat, your DMs…"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         // The field is focused on arrival, like the web's search page.
         let focused = expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: field)
@@ -59,4 +59,54 @@ final class SearchButtonUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Blog"].exists)
         XCTAssertTrue(app.buttons["Docs"].exists)
     }
+
+    /// The people under a search are the matches' authors, a filter as on the web: picking
+    /// one shows only their posts; Everyone brings the rest back.
+    func testPostedByFiltersTheResults() {
+        let app = launch(screen: "search")
+        let field = app.searchFields["Search messages, comments, chat, your DMs…"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("espresso\n")   // Search puts the keyboard away
+        XCTAssertTrue(app.staticTexts["Results (3)"].waitForExistence(timeout: 8))
+        let third = app.buttons["search-person--7"], other = app.buttons["search-person--6"]
+        let everyone = app.buttons["search-people-all"]
+        // Clear of the phone's bottom search bar.
+        for _ in 0..<5 where !third.isHittable || third.frame.maxY > field.frame.minY - 20 {
+            app.collectionViews.firstMatch.swipeUp(velocity: .slow)
+        }
+        // Near the row's bottom edge, below the name: the whole row picks the person (only
+        // the line of text used to).
+        XCTAssertGreaterThan(third.frame.height, 40, "the button fills the row")
+        third.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+        XCTAssertTrue(app.staticTexts["Results (2)"].waitForExistence(timeout: 5), "only Third member's posts")
+        XCTAssertTrue(third.isSelected, "the picked person shows as selected")
+        XCTAssertFalse(everyone.isSelected)
+        // Pick a second, then drop the first: the selection follows each click.
+        other.tap()
+        XCTAssertTrue(app.staticTexts["Results (3)"].waitForExistence(timeout: 5))
+        XCTAssertTrue(other.isSelected)
+        third.tap()
+        XCTAssertTrue(app.staticTexts["Results (1)"].waitForExistence(timeout: 5), "only Other member's post")
+        XCTAssertFalse(third.isSelected, "an unpicked person loses the checkmark")
+        everyone.tap()
+        XCTAssertTrue(app.staticTexts["Results (3)"].waitForExistence(timeout: 5))
+        XCTAssertTrue(everyone.isSelected)
+        XCTAssertFalse(other.isSelected)
+    }
+
+    /// Several forums can be picked; chat and DMs (no forum) always stay, as on the web.
+    func testForumFilterKeepsChatAndPicksSeveral() {
+        let app = launch(screen: "search")
+        let field = app.searchFields["Search messages, comments, chat, your DMs…"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("espresso")
+        XCTAssertTrue(app.staticTexts["Results (3)"].waitForExistence(timeout: 8))
+        app.buttons["search-forum-1"].tap()
+        XCTAssertTrue(app.staticTexts["Results (2)"].waitForExistence(timeout: 5), "General Forum + the chat line")
+        app.buttons["search-forum-2"].tap()
+        XCTAssertTrue(app.staticTexts["Results (3)"].waitForExistence(timeout: 5), "both forums + chat")
+    }
+
 }

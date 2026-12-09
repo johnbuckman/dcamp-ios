@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Full-text search across threads, comments, chat and DMs, plus people —
-/// with facets (type, forum, experts-only), sort, term highlighting, row
-/// metadata, and an inline "Ask Derek" answer panel. Every match is shown, ranked,
+/// Full-text search across threads, comments, chat and DMs, like the web's search page —
+/// with facets (type, forum, posted by, experts-only), sort, term highlighting, row
+/// metadata, and an inline "Ask Derek" answer panel. The server's `people` are the authors
+/// of the matches (a filter, as on the web), not a search of member names. Every match is shown, ranked,
 /// like the web (dcamp.js dropped its weak-results fold on 2026-10-26).
 struct SearchView: View {
     @Binding var path: [Dest]
@@ -16,9 +17,12 @@ struct SearchView: View {
     @State private var types: Set<String> = Set(Self.typeKeys)
     @State private var years = 1                 // "Within": 1…10 years, 0 = all time; the web starts at 1 year
     @State private var sortNewest = false
-    @State private var selectedForum: Int? = nil
+    /// Forums and authors picked (empty = all), as the web's Forums / People checkboxes.
+    /// Experts only and picking authors exclude each other, as on the web.
+    @State private var selectedForums: Set<Int> = []
+    @State private var selectedPeople: Set<Int> = []
     @State private var expertsOnly = false       // all members by default; experts is opt-in
-    @State private var showAllPeople = false     // People capped at peopleCap rows so results stay in view
+    @State private var showAllPeople = false     // authors capped at peopleCap rows so results stay in view
     private let peopleCap = 5
 
     // Ask-Derek
@@ -42,25 +46,25 @@ struct SearchView: View {
 
     // MARK: derived
 
-    private var forumResults: [SearchHit] {
-        guard let f = selectedForum else { return response.results }
-        return response.results.filter { $0.forumId == f }
-    }
     /// Every match, ranked by the server's score (or newest first). No fold for weaker
     /// hits: one outlier repeating a common word could hide all the real ones.
     private var visibleResults: [SearchHit] {
-        var r = forumResults
-        // "Experts only" narrows the results to posts by experts (and you), like the web.
-        if expertsOnly { r = r.filter { Self.byExpert($0, experts: response.experts ?? [], me: session.me?.id) } }
+        var r = response.results.filter {
+            Self.passes($0, forums: selectedForums, people: selectedPeople, expertsOnly: expertsOnly,
+                        experts: response.experts ?? [], me: session.me?.id)
+        }
         if sortNewest { r.sort { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) } }
         else { r.sort { ($0.score ?? 0) > ($1.score ?? 0) } }
         return r
     }
-    private var visiblePeople: [Person] {
-        guard expertsOnly, let ex = response.experts, !ex.isEmpty else { return response.people }
-        let set = Set(ex)
-        let filtered = response.people.filter { set.contains($0.id) }
-        return filtered.isEmpty ? response.people : filtered   // auto-fallback to All
+    /// dcamp.js `visible(r)`: Experts only (experts and you) or the picked authors; the
+    /// picked forums, where chat and DMs (no forum) always pass.
+    static func passes(_ hit: SearchHit, forums: Set<Int>, people: Set<Int>, expertsOnly: Bool,
+                       experts: [Int], me: Int?) -> Bool {
+        if expertsOnly { if !byExpert(hit, experts: experts, me: me) { return false } }
+        else if !people.isEmpty, !people.contains(hit.author?.id ?? -1) { return false }
+        if !forums.isEmpty, let f = hit.forumId, f != 0, !forums.contains(f) { return false }
+        return true
     }
 
     var body: some View {
@@ -74,42 +78,24 @@ struct SearchView: View {
                 Section { emptyState.frame(maxWidth: .infinity) }
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
-            if !visiblePeople.isEmpty {
-                Section(T("People") + " (\(visiblePeople.count))") {
-                    ForEach(showAllPeople ? visiblePeople : Array(visiblePeople.prefix(peopleCap))) { person in
-                        Button { router.personID = person.id } label: {
-                            HStack(spacing: 10) {
-                                Avatar(person: person, size: 32)
-                                Text(person.name).foregroundStyle(Color.dcInk).lineLimit(1)
-                                // one-line row: keep the badge on one line, truncate the name
-                                // (MachineBadge wraps only inside AuthorLine's FlowLayout)
-                                MachineBadge(person: person).lineLimit(1).fixedSize()
-                                Spacer()
-                                if isExpert(person.id) {
-                                    Image(systemName: "star.fill").dcFont(.caption2).foregroundStyle(Color.dcAccent)
-                                }
-                            }
-                        }
-                    }
-                    if !showAllPeople && visiblePeople.count > peopleCap {
-                        Button { showAllPeople = true } label: {
-                            Text(T("Show all {n} people").replacingOccurrences(of: "{n}", with: "\(visiblePeople.count)"))
-                                .dcFont(size: 14, weight: .semibold).foregroundStyle(Color.dcAccentInk)
-                        }
-                    }
-                }
+            if !response.people.isEmpty {
+                postedBySection
             }
-            if !visibleResults.isEmpty {
+            if !visibleResults.isEmpty || filteredOut {
                 Section(T("Results") + " (\(visibleResults.count))") {
                     ForEach(visibleResults, id: \.uid) { hit in
                         Button { open(hit) } label: { SearchHitRow(hit: hit, terms: queryTerms) }
+                    }
+                    if filteredOut {
+                        Text(T("No matches.")).foregroundStyle(Color.dcMuted)
+                            .accessibilityIdentifier("search-filtered-out")
                     }
                 }
             }
         }
         .scrollContentBackground(.hidden)
         .background(Color.dcBg)
-        .searchable(text: $query, isPresented: $searchActive, prompt: Text(T("Search dcamp")))
+        .searchable(text: $query, isPresented: $searchActive, prompt: Text(T("Search messages, comments, chat, your DMs…")))
         .task {
             // Opened from the search button: put the cursor in the field, like the web.
             // (A short wait: activating it mid-push is ignored.)
@@ -137,6 +123,61 @@ struct SearchView: View {
             if query.isEmpty, let q = env["DCAMP_SHOT_QUERY"] { query = q }
         }
         #endif
+    }
+
+    // MARK: Posted by
+
+    /// The matches' authors, as the web's People facet: tap to show only their posts
+    /// (several can be picked; All clears). Their avatar opens their card.
+    private var postedBySection: some View {
+        let people = response.people
+        // One list row holding a plain stack, not a list row per person: the Mac's list reuses
+        // row cells, and when a pick also reshaped the results below, lower rows kept their
+        // old checkmark (missing, or left on someone no longer picked) though the filter was
+        // right. A stack in one row redraws with every change.
+        return Section {
+          VStack(spacing: 0) {
+            PostedByRow(selected: selectedPeople.isEmpty && !expertsOnly, id: "search-people-all",
+                        onTap: { selectedPeople = []; expertsOnly = false }) {
+                Text(T("Everyone")).foregroundStyle(Color.dcInk)
+            }
+            ForEach(showAllPeople ? people : Array(people.prefix(peopleCap))) { person in
+                Divider()
+                PostedByRow(selected: selectedPeople.contains(person.id), id: "search-person-\(person.id)",
+                            onAvatar: { router.personID = person.id }, avatar: person,
+                            onTap: { togglePerson(person.id) }) {
+                    HStack(spacing: 10) {
+                        Text(person.name).foregroundStyle(Color.dcInk).lineLimit(1)
+                        // one-line row: keep the badge on one line, truncate the name
+                        // (MachineBadge wraps only inside AuthorLine's FlowLayout)
+                        MachineBadge(person: person).lineLimit(1).fixedSize()
+                        if isExpert(person.id) {
+                            Image(systemName: "star.fill").dcFont(.caption2).foregroundStyle(Color.dcAccent)
+                        }
+                    }
+                }
+                .contextMenu { Button(T("View profile")) { router.personID = person.id } }
+            }
+            if !showAllPeople && people.count > peopleCap {
+                Divider()
+                Button { showAllPeople = true } label: {
+                    Text(T("Show all {n} people").replacingOccurrences(of: "{n}", with: "\(people.count)"))
+                        .dcFont(size: 14, weight: .semibold).foregroundStyle(Color.dcAccentInk)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+            }
+          }
+          .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        } header: {
+            Text(T("Posted by") + " (\(people.count))")
+        }
+    }
+
+    /// Picking authors turns Experts only off, as on the web (they exclude each other).
+    private func togglePerson(_ id: Int) {
+        expertsOnly = false
+        if selectedPeople.contains(id) { selectedPeople.remove(id) } else { selectedPeople.insert(id) }
     }
 
     // MARK: Ask-Derek
@@ -206,6 +247,12 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
+                    DCFilterPill(icon: "checklist", title: T("All"), active: types.count == Self.typeKeys.count) {
+                        // As the web's All box: all on, or (when they all are) all off.
+                        types = types.count == Self.typeKeys.count ? [] : Set(Self.typeKeys)
+                        schedule(query)
+                    }
+                    .accessibilityIdentifier("search-types-all")
                     ForEach(allTypes, id: \.0) { key, label in
                         DCFilterPill(icon: "line.3.horizontal.decrease", title: label, active: types.contains(key)) {
                             if types.contains(key) { types.remove(key) } else { types.insert(key) }
@@ -229,18 +276,23 @@ struct SearchView: View {
             if let forums = response.forums, forums.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        DCFilterPill(icon: "square.grid.2x2", title: T("All forums"), active: selectedForum == nil) { selectedForum = nil }
+                        DCFilterPill(icon: "square.grid.2x2", title: T("All forums"), active: selectedForums.isEmpty) { selectedForums = [] }
                         ForEach(forums) { f in
-                            DCFilterPill(icon: "bubble.left", title: f.name, active: selectedForum == f.id) {
-                                selectedForum = (selectedForum == f.id) ? nil : f.id
+                            // Several can be picked, like the web's Forums checkboxes; chat and DMs stay.
+                            DCFilterPill(icon: "bubble.left", title: f.name, active: selectedForums.contains(f.id)) {
+                                if selectedForums.contains(f.id) { selectedForums.remove(f.id) } else { selectedForums.insert(f.id) }
                             }
+                            .accessibilityIdentifier("search-forum-\(f.id)")
                         }
                     }
                 }
             }
-            if let ex = response.experts, !ex.isEmpty {
+            // With the authors, as on the web (it counts you as an expert, so it's never empty).
+            if !response.people.isEmpty {
                 Toggle(isOn: $expertsOnly) { Text(T("Experts only")).dcFont(size: 13, weight: .semibold) }
                     .toggleStyle(.button).tint(.dcAccent).dcFont(.caption)
+                    .onChange(of: expertsOnly) { _, on in if on { selectedPeople = [] } }
+                    .accessibilityIdentifier("search-experts-only")
             }
         }
         .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
@@ -248,19 +300,23 @@ struct SearchView: View {
 
     /// True when `emptyState` has something to show (no empty section above the results).
     private var showsEmptyState: Bool {
-        searching || query.count < 2 || searchError != nil || (visibleResults.isEmpty && visiblePeople.isEmpty)
+        searching || query.count < 2 || searchError != nil || (visibleResults.isEmpty && !filteredOut)
     }
+    /// The search found something but the picked people / forums hide all of it. Like the
+    /// web ("Results: 0"), that's said in the results' place: a box above the filters moved
+    /// the people list under the pointer, so the next click landed on someone else.
+    private var filteredOut: Bool { !response.results.isEmpty && visibleResults.isEmpty }
     @ViewBuilder private var emptyState: some View {
         if searching {
             ProgressView()
         } else if query.count >= 2, let searchError {
             ContentUnavailableView(T("Search failed"), systemImage: "exclamationmark.triangle",
                                    description: Text(searchError))
-        } else if query.count >= 2 && visibleResults.isEmpty && visiblePeople.isEmpty {
+        } else if query.count >= 2 && visibleResults.isEmpty {
             ContentUnavailableView.search(text: query)
         } else if query.count < 2 {
             ContentUnavailableView(T("Search dcamp"), systemImage: "magnifyingglass",
-                                   description: Text(T("Find threads, comments, chat, DMs and people.")))
+                                   description: Text(T("Find threads, comments, chat and DMs.")))
         }
     }
 
@@ -305,7 +361,7 @@ struct SearchView: View {
             do {
                 let r = try await api.search(Self.serverQuery(q), types: t, years: years)
                 guard !Task.isCancelled else { return }   // a newer query has taken over
-                response = r; selectedForum = nil; showAllPeople = false; searchError = nil
+                response = r; selectedForums = []; selectedPeople = []; showAllPeople = false; searchError = nil
             } catch {
                 if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
                 // Don't leave the previous query's results under the new text.
@@ -352,7 +408,7 @@ struct SearchHitRow: View {
                 Text(highlighted(hit.title ?? T("Untitled"))).dcFont(size: 15, weight: .semibold)
                     .foregroundStyle(Color.dcInk).lineLimit(1)
                 if hit.isUntranslated {
-                    Text(T("not translated")).dcFont(size: 10).foregroundStyle(Color.dcMuted)
+                    Text(T("(not yet translated)")).dcFont(size: 10).foregroundStyle(Color.dcMuted)
                         .padding(.horizontal, 5).padding(.vertical, 1)
                         .overlay(Capsule().stroke(Color.dcLineStrong, lineWidth: 1))
                 }
@@ -442,5 +498,48 @@ struct SearchHelpSheet: View {
             Text(code).dcFont(.callout, design: .monospaced).foregroundStyle(Color.dcAccentInk)
             Text(what).dcFont(size: 14).foregroundStyle(Color.dcInkSoft)
         }
+    }
+}
+
+/// A "Posted by" row: a click anywhere but the avatar picks the row. The checkmark sits
+/// outside the button and comes from `selected`, a plain input: drawn inside the button's
+/// label in a list row it didn't always redraw, so it showed people who weren't picked
+/// (and missed some who were) while the results were filtered correctly.
+private struct PostedByRow<Label: View>: View {
+    let selected: Bool
+    let id: String
+    var onAvatar: (() -> Void)? = nil
+    var avatar: Person? = nil
+    let onTap: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if let avatar, let onAvatar {
+                Button(action: onAvatar) {
+                    Avatar(person: avatar, size: 32).frame(maxHeight: .infinity).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(T("View profile"))
+                .padding(.trailing, 10)
+            }
+            // The row has no padding of its own: the button fills it top to bottom, so clicks
+            // above or below the name count too.
+            Button(action: onTap) {
+                label().padding(.trailing, 28)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier(id)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .overlay(alignment: .trailing) {
+                Image(systemName: "checkmark").dcFont(size: 14, weight: .semibold).foregroundStyle(Color.dcAccent)
+                    .opacity(selected ? 1 : 0)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)   // clicks on it reach the button
+            }
+        }
+        .frame(minHeight: 52)
     }
 }
