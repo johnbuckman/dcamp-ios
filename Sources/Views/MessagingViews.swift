@@ -311,7 +311,7 @@ struct ChatView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "lock").foregroundStyle(Color.dcMuted)
                     Text(T("You have read-only access — chat is for current Decent machine owners."))
-                        .font(.footnote).foregroundStyle(Color.dcMuted)
+                        .dcFont(.footnote).foregroundStyle(Color.dcMuted)
                 }
                 .padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Color.dcBg)
             }
@@ -882,7 +882,7 @@ struct DMThreadView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "lock").foregroundStyle(Color.dcMuted)
                     Text(T("You have read-only access — direct messages are for current Decent machine owners."))
-                        .font(.footnote).foregroundStyle(Color.dcMuted)
+                        .dcFont(.footnote).foregroundStyle(Color.dcMuted)
                         .fixedSize(horizontal: false, vertical: true)   // wrap and show all of it; never truncate at large sizes
                 }
                 .padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Color.dcBg)
@@ -890,7 +890,7 @@ struct DMThreadView: View {
             // Only a Basecamp-backed conversation, and only when you're linked (dcamp.js).
             if sessionStore.bcLinked, store.thread.bcSynced?.on == true {
                 Text(T("What you write will be cross-posted to Basecamp."))
-                    .font(.caption).foregroundStyle(Color.dcMuted)
+                    .dcFont(.caption).foregroundStyle(Color.dcMuted)
                     .fixedSize(horizontal: false, vertical: true)   // wrap instead of truncating (was cut to "cross-posted t…")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16).padding(.bottom, 8)
@@ -907,7 +907,7 @@ struct DMThreadView: View {
         } message: { Text(store.loadError ?? "") }
         .overlay(alignment: .bottom) {
             if let notice {
-                Text(notice).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
+                Text(notice).dcFont(.subheadline, weight: .semibold).multilineTextAlignment(.center)
                     .foregroundStyle(Color.dcInk).padding(12)
                     .background(Color.dcPanel, in: Capsule()).shadow(radius: 4).padding(.bottom, 90)
             }
@@ -1122,7 +1122,7 @@ struct NewDMView: View {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(r.name).foregroundStyle(Color.dcInk)
                                 if let e = r.email, !e.isEmpty {
-                                    Text(e).font(.caption).foregroundStyle(Color.dcMuted)
+                                    Text(e).dcFont(.caption).foregroundStyle(Color.dcMuted)
                                 }
                             }
                             Spacer()
@@ -1142,14 +1142,14 @@ struct NewDMView: View {
                 if inviting {
                     Stepper(value: $days, in: 0...3650) {
                         Text(T("Allow the new people to see") + " \(days) " + T("days of this conversation"))
-                            .font(.subheadline)
+                            .dcFont(.subheadline)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 10)
                     .accessibilityIdentifier("invite-days")
                 } else {
                     // Nudge people toward the AI answerbot, like the web's picker.
                     Text(T("Tip: chat with Derek, our espresso-savvy AI answerbot"))
-                        .font(.footnote).foregroundStyle(Color.dcMuted)
+                        .dcFont(.footnote).foregroundStyle(Color.dcMuted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 16).padding(.top, 10)
                 }

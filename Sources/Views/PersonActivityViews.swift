@@ -45,10 +45,10 @@ struct PersonActivityRowView: View {
                 Text("·")
                 Text(RelativeTime.string(row.date))
             }
-            .font(.caption2).foregroundStyle(.secondary)
+            .dcFont(.caption2).foregroundStyle(.secondary)
             (Text(row.label.isEmpty ? T("(untitled)") : row.label).foregroundStyle(.primary)
              + Text(row.snippet.map { " — " + $0 } ?? "").foregroundStyle(.secondary))
-                .font(.subheadline).lineLimit(2)
+                .dcFont(.subheadline).lineLimit(2)
         }
         .contentShape(Rectangle())
     }
@@ -105,14 +105,14 @@ struct ShotRow: View {
                 .frame(width: 84, height: 30)
             VStack(alignment: .leading, spacing: 2) {
                 Text(shot.profile?.isEmpty == false ? shot.profile! : T("Espresso"))
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
+                    .dcFont(.subheadline, weight: .semibold).foregroundStyle(.primary).lineLimit(2)
                 if !shot.beanText.isEmpty {
-                    Text(shot.beanText).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(shot.beanText).dcFont(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                if let ts = shot.ts { Text(RelativeTime.string(ts)).font(.caption2).foregroundStyle(.secondary) }
+                if let ts = shot.ts { Text(RelativeTime.string(ts)).dcFont(.caption2).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 0)
-            Image(systemName: "arrow.up.right.square").font(.caption).foregroundStyle(.secondary)
+            Image(systemName: "arrow.up.right.square").dcFont(.caption).foregroundStyle(.secondary)
         }
         .contentShape(Rectangle())
     }
@@ -184,11 +184,11 @@ struct CocktailRow: View {
             } placeholder: { Color.dcBg }
             .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 2) {
-                Text(cocktail.name ?? "").font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                if let ts = cocktail.ts { Text(RelativeTime.string(ts)).font(.caption2).foregroundStyle(.secondary) }
+                Text(cocktail.name ?? "").dcFont(.subheadline, weight: .semibold).foregroundStyle(.primary).lineLimit(1)
+                if let ts = cocktail.ts { Text(RelativeTime.string(ts)).dcFont(.caption2).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 0)
-            Image(systemName: "arrow.up.right.square").font(.caption).foregroundStyle(.secondary)
+            Image(systemName: "arrow.up.right.square").dcFont(.caption).foregroundStyle(.secondary)
         }
         .contentShape(Rectangle())
     }

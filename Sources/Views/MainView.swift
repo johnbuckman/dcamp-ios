@@ -601,7 +601,7 @@ struct NotifToast: View {
                     Text(notifKindLabel(notif)).dcFont(size: 13).foregroundStyle(Color.dcInkSoft).lineLimit(1)
                 }
                 Spacer()
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(Color.dcMuted)
+                Image(systemName: "chevron.right").dcFont(.caption).foregroundStyle(Color.dcMuted)
             }
             .padding(12)
             .frame(maxWidth: 520)
@@ -626,8 +626,8 @@ struct AccountSheet: View {
                     HStack(spacing: 12) {
                         Avatar(person: session.me, size: 52)
                         VStack(alignment: .leading) {
-                            Text(session.me?.name ?? "—").font(.headline)
-                            if session.isAdmin { Text(T("Admin")).font(.caption).foregroundStyle(.secondary) }
+                            Text(session.me?.name ?? "—").dcFont(.headline)
+                            if session.isAdmin { Text(T("Admin")).dcFont(.caption).foregroundStyle(.secondary) }
                         }
                     }.padding(.vertical, 4)
                 }

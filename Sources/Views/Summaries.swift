@@ -147,7 +147,7 @@ struct SummarizeBar<Extra: View>: View {
                     if let mine, shownWindow == window, loadError == nil, !loading { MentionedCallout(html: mine) }
                     Group {
                         if loading {
-                            HStack(spacing: 8) { ProgressView(); Text(T("Summarizing…")).font(.footnote).foregroundStyle(Color.dcMuted) }
+                            HStack(spacing: 8) { ProgressView(); Text(T("Summarizing…")).dcFont(.footnote).foregroundStyle(Color.dcMuted) }
                                 .frame(maxWidth: .infinity).padding(.vertical, 20)
                         } else if let loadError {
                             SummaryErrorView(message: loadError) { Task { await reload() } }
@@ -342,7 +342,7 @@ struct SummaryErrorView: View {
             Label(T("Couldn't load the summary."), systemImage: "exclamationmark.triangle")
                 .dcFont(size: 14, weight: .semibold).foregroundStyle(Color.dcInk)
                 .accessibilityIdentifier("summary-error")   // on the title: a container's id replaces its children's
-            Text(message).font(.footnote).foregroundStyle(Color.dcMuted)
+            Text(message).dcFont(.footnote).foregroundStyle(Color.dcMuted)
             Button(T("Try again"), action: retry)
                 .buttonStyle(DCPrimaryButtonStyle())
                 .accessibilityIdentifier("summary-retry")
@@ -379,7 +379,7 @@ struct EmailSummariesView: View {
                     Text(T("Daily")).tag("day"); Text(T("Weekly")).tag("week"); Text(T("Monthly")).tag("month")
                 }.pickerStyle(.segmented)
                 Toggle(T("Email me summaries"), isOn: $emailEnabled)
-                if emailEnabled { Text(signupLabel).font(.caption).foregroundStyle(Color.dcMuted) }
+                if emailEnabled { Text(signupLabel).dcFont(.caption).foregroundStyle(Color.dcMuted) }
             }
             Section(T("Include")) {
                 ForEach(sourceOptions, id: \.0) { id, name in

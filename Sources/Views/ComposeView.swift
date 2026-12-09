@@ -48,7 +48,7 @@ struct ComposeView: View {
             VStack(spacing: 0) {
                 if isNewThread {
                     TextField(T("Subject"), text: $subject)
-                        .font(.title3.weight(.semibold))
+                        .dcFont(.title3, weight: .semibold)
                         .textFieldStyle(.plain)
                         .padding(.horizontal, 14).padding(.vertical, 12)
                     if !boardCategories.isEmpty {
@@ -167,7 +167,7 @@ struct ComposeView: View {
     }
 
     private var uploadingBar: some View {
-        HStack { ProgressView(); Text(T("Uploading…")).font(.caption) }
+        HStack { ProgressView(); Text(T("Uploading…")).dcFont(.caption) }
             .padding(8)
             .background(.regularMaterial, in: Capsule())
             .padding(.bottom, 8)
@@ -276,11 +276,11 @@ struct SubjectSuggestionSheet: View {
                 Text(T("A clearer subject helps people find and answer your post."))
                     .dcFont(size: 15).foregroundStyle(Color.dcInkSoft)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(T("YOUR SUBJECT")).font(.caption).foregroundStyle(Color.dcMuted)
+                    Text(T("YOUR SUBJECT")).dcFont(.caption).foregroundStyle(Color.dcMuted)
                     Text(current).dcFont(size: 16, weight: .semibold).foregroundStyle(Color.dcInk)
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(T("SUGGESTED")).font(.caption).foregroundStyle(Color.dcAccentInk)
+                    Text(T("SUGGESTED")).dcFont(.caption).foregroundStyle(Color.dcAccentInk)
                     Text(suggested).dcFont(size: 16, weight: .semibold).foregroundStyle(Color.dcInk)
                 }
                 Spacer()

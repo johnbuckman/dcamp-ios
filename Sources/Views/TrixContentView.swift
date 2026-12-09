@@ -96,7 +96,7 @@ struct TranslatableText: View {
                 Button(showOriginal ? T("Show translation") : T("Translated · Show original")) {
                     showOriginal.toggle()
                 }
-                .font(.caption).foregroundStyle(Color.dcLink)
+                .dcFont(.caption).foregroundStyle(Color.dcLink)
             }
         }
     }
@@ -138,7 +138,7 @@ struct TrixBlockView: View {
             Text(links(a))
                 // One step below the system title sizes so a body <h1> never outranks
                 // the thread subject (24pt heavy) — on the web they're the same 26px.
-                .font(level <= 1 ? .title2.bold() : (level == 2 ? .title3.bold() : .headline))
+                .dcFont(level <= 1 ? .title2 : (level == 2 ? .title3 : .headline), weight: level <= 2 ? .bold : nil)
                 .fixedSize(horizontal: false, vertical: true)
 
         case .quote(let inner):
@@ -187,8 +187,8 @@ struct TrixBlockView: View {
         ZStack {
             RoundedRectangle(cornerRadius: 10).fill(.quaternary)
             VStack(spacing: 6) {
-                Image(systemName: system).font(.title2)
-                if let text { Text(text).font(.caption) }
+                Image(systemName: system).dcFont(.title2)
+                if let text { Text(text).dcFont(.caption) }
             }
             .foregroundStyle(.secondary)
         }
@@ -280,7 +280,7 @@ struct VideoBlockView: View {
                 VStack(spacing: 8) {
                     Image(systemName: "play.circle.fill")
                         .font(.system(size: 52)).foregroundStyle(.white.opacity(0.92)).shadow(radius: 6)
-                    Text(name).font(.caption).foregroundStyle(.white.opacity(0.8))
+                    Text(name).dcFont(.caption).foregroundStyle(.white.opacity(0.8))
                         .lineLimit(1).truncationMode(.middle).padding(.horizontal, 14)
                 }
             }
@@ -459,7 +459,7 @@ struct ImageZoomViewer: View {
                             }
                         }
                 case .failure:
-                    Image(systemName: "photo").font(.largeTitle).foregroundStyle(.white.opacity(0.7))
+                    Image(systemName: "photo").dcFont(.largeTitle).foregroundStyle(.white.opacity(0.7))
                 default:
                     ProgressView().tint(.white)
                 }

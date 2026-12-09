@@ -62,7 +62,7 @@ struct PersonCardView: View {
             }
             .overlay(alignment: .bottom) {
                 if let notice {
-                    Text(notice).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
+                    Text(notice).dcFont(.subheadline, weight: .semibold).multilineTextAlignment(.center)
                         .foregroundStyle(Color.dcInk).padding(12)
                         .background(Color.dcPanel, in: Capsule()).shadow(radius: 4).padding(12)
                         .accessibilityIdentifier("person-notice")
@@ -192,12 +192,12 @@ struct PersonCardView: View {
                         }
                     }
                 }
-                Text(p.name).font(.title3.bold())
-                if p.decent { Text(T("Decent Espresso staff")).font(.caption).foregroundStyle(.secondary) }
+                Text(p.name).dcFont(.title3, weight: .bold)
+                if p.decent { Text(T("Decent Espresso staff")).dcFont(.caption).foregroundStyle(.secondary) }
                 if let about = p.about, !about.isEmpty {
-                    Text(about).font(.footnote).foregroundStyle(.secondary)
+                    Text(about).dcFont(.footnote).foregroundStyle(.secondary)
                 }
-                Text(idLine(card)).font(.caption2).foregroundStyle(.secondary)
+                Text(idLine(card)).dcFont(.caption2).foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .accessibilityIdentifier("person-ids")
                 if let place = Self.place(city: card.city, countryCode: card.countryCode) {
@@ -205,7 +205,7 @@ struct PersonCardView: View {
                         Image(systemName: "mappin.and.ellipse")
                         Text(place)
                     }
-                    .font(.caption).foregroundStyle(.secondary)
+                    .dcFont(.caption).foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
