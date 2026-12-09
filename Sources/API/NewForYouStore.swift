@@ -60,8 +60,16 @@ final class NewForYouStore {
     /// Bumped by each mentions/DMs fetch and each count fetch: only the latest applies.
     private var extrasSeq = 0
     private var countSeq = 0
-    /// An in-place refresh is re-reading the loaded rows (Load more waits for it).
+    /// An in-place refresh is re-reading the loaded rows (Load more, and a second
+    /// refresh, wait for it).
     private var refreshing = false
+    /// New lists on screen (the home panel, the sidebar). Each re-reads itself as home
+    /// reappears, so while one shows, the count rides on that refresh.
+    @ObservationIgnored private var listsShowing = 0
+    /// When the list was last asked for (a load or an in-place refresh started).
+    @ObservationIgnored private(set) var lastAsked = Date.distantPast
+    func listAppeared() { listsShowing += 1 }
+    func listDisappeared() { listsShowing = max(0, listsShowing - 1) }
     /// Rows opened from the page (row id → the time the row showed). Opening one reads
     /// it, so it stays out of the list on the way back even if the server hasn't caught
     /// up yet, until something newer lands on it. A fresh first load forgets them.
@@ -70,9 +78,6 @@ final class NewForYouStore {
     /// answer fetched before the mark landed can list them again; they stay hidden
     /// unless something newer lands on them.
     private var markedRead: [String: Int] = [:]
-    /// Topics New listed at the last count, so the pill can tell which mentions are in
-    /// a listed topic (and so not counted twice) before the page has loaded them.
-    private var countedTopicMids: Set<Int> = []
 
     /// Each mark is its own undo group ("Undo Mark Read"); the page's first-responder
     /// view hands this to shake-to-undo and the Mac's Edit ▸ Undo.
@@ -122,22 +127,38 @@ final class NewForYouStore {
     /// Rows to show: all but held, in-flight, just-opened and confirmed-read (`markedRead`) ones.
     var visibleEntries: [NewForYouEntry] { entries.filter { !isHidden($0) } }
 
+    /// The docked panel's opened row. It stays where it was, highlighted, until another
+    /// row is opened from the panel (so what's on the right keeps its context), even
+    /// after a refresh no longer lists it.
+    private(set) var keptEntry: NewForYouEntry?
+    private var keptIndex = 0
+
+    /// Rows for the docked panel: the visible ones, with the opened row kept in place.
+    var sidebarEntries: [NewForYouEntry] {
+        var v = visibleEntries
+        if let k = keptEntry, !v.contains(where: { $0.id == k.id }) { v.insert(k, at: min(keptIndex, v.count)) }
+        return v
+    }
+
+    /// Keep `e` in the docked panel (call before opening it there); the row kept before goes.
+    func keep(_ e: NewForYouEntry) {
+        // its place among the rows that stay (the row kept before is about to go)
+        keptIndex = visibleEntries.firstIndex { $0.id == e.id } ?? 0
+        keptEntry = e
+    }
+
+    func clearKept() { keptEntry = nil }
+
     /// The topic rows that show.
     var visibleRows: [NewForYouItem] {
         rows.filter { !isHidden(.topic($0, mentions: [])) }
     }
 
-    /// The pill's number: topics with unread posts, plus mentions outside them, plus
-    /// DM conversations with unread messages, plus one for new reactions, less the ones
-    /// marked or opened here.
+    /// The pill's number, as on the web: topics with unread posts (`total_topics`), less
+    /// the loaded ones marked or opened here. Mentions, DMs and reactions are rows in the
+    /// list but not counted: the bell and the DM card count those.
     var count: Int {
-        let listed = countedTopicMids.union(rows.map(\.mid))
-        let topics = max((serverTotal ?? 0) - rows.filter { isHidden(.topic($0, mentions: [])) }.count, 0)
-        let looseMentions = mentions.filter { m in
-            !(DcampRoute.messageID(from: m.route).map(listed.contains) ?? false) && !isHidden(.mention(m))
-        }.count
-        let reacted = reactions.map { isHidden(.reactions($0)) ? 0 : 1 } ?? 0
-        return topics + looseMentions + dms.filter { !isHidden(.dm($0)) }.count + reacted
+        max((serverTotal ?? 0) - rows.filter { isHidden(.topic($0, mentions: [])) }.count, 0)
     }
 
     var canLoadMore: Bool { cursor != nil }
@@ -205,11 +226,14 @@ final class NewForYouStore {
         extrasError = failure
     }
 
-    /// The pill's count. Topics come from a one-row page, or from up to 200 rows when
-    /// there are mentions to match against them. A failure keeps the last count.
+    /// The pill's count: a one-row page (more only to check rows hidden here). A failure
+    /// keeps the last count.
     /// Rows hidden here (opened, say) that the server's page should list but doesn't
     /// are dropped, so the server's lower total isn't reduced for them a second time.
     func refreshCount() async {
+        // A New list on screen is re-read in place (which sets the count too) as home
+        // reappears; fetching the count beside it would ask for everything twice.
+        if listsShowing > 0, loaded { return await refreshInPlace() }
         if await countOnce() == .crossedAMark { _ = await countOnce() }
     }
 
@@ -218,12 +242,11 @@ final class NewForYouStore {
     /// One count. `crossedAMark`: marks finished sending while it was asked for, so its
     /// answer may still count them; it's dropped and asked again once.
     private func countOnce() async -> CountResult {
-        await loadExtras()
         countSeq += 1
         let seq = countSeq, stamp = markStamp, gen = generation
         let hiddenRows = rows.filter { isHidden(.topic($0, mentions: [])) }
         // Enough rows to see past the loaded ones (with room for newer topics above them).
-        let limit = min(200, max(mentions.isEmpty ? 1 : 200, hiddenRows.isEmpty ? 1 : rows.count + 20))
+        let limit = hiddenRows.isEmpty ? 1 : min(200, rows.count + 20)
         let page: NewForYouPage
         do { page = try await api.newForYou(limit: limit) } catch { noteAuthLost(error); return .done }
         // A mark that finished meanwhile already took its rows off the total; this
@@ -231,7 +254,6 @@ final class NewForYouStore {
         guard seq == countSeq else { return .done }
         guard stamp == markStamp else { return .crossedAMark }
         if let total = page.totalTopics { serverTotal = total }
-        if !mentions.isEmpty { countedTopicMids = Set(page.items.map(\.mid)) }
         if !hiddenRows.isEmpty, limit > 1, gen == generation {
             let listed = Set(page.items.map(\.mid))
             // Only rows the page reaches are known gone: one older than its last row
@@ -247,6 +269,7 @@ final class NewForYouStore {
     /// First page (open, pull to refresh, Retry). Held marks go out first, so the
     /// server's answer already leaves them out.
     func load() async {
+        lastAsked = Date()
         await flush()
         generation += 1
         let gen = generation
@@ -293,6 +316,7 @@ final class NewForYouStore {
     func refreshInPlace() async {
         guard loaded, !loading, !loadingMore, !refreshing else { return }
         refreshing = true
+        lastAsked = Date()
         defer { refreshing = false }
         await flush()
         // A Load more answering now would append after the old cursor: drop it.
@@ -337,6 +361,7 @@ final class NewForYouStore {
 
     /// Hide a row and hold its mark until the next flush. Undoable.
     func mark(_ e: NewForYouEntry) {
+        if keptEntry?.id == e.id { keptEntry = nil }
         guard !held.contains(where: { $0.id == e.id }), !inFlight.contains(e.id) else { return }
         held.append(e)
         undoManager.beginUndoGrouping()
@@ -428,6 +453,7 @@ final class NewForYouStore {
     /// newer arrived since they showed. Each part is sent on its own: a part that fails
     /// keeps its rows and sets `actionError`; the others are still cleared.
     func markAll() async {
+        keptEntry = nil
         await flush()
         guard let snapshot else { return }
         let api = api
@@ -453,6 +479,7 @@ final class NewForYouStore {
     /// to it. (That menu clears the bell and DMs itself, with `mark_read`, then
     /// re-reads the count.) Throws so the caller can say the topics part failed.
     func markEverything() async throws {
+        keptEntry = nil
         // Held marks go first; what they couldn't send, the read-all and the menu's
         // `mark_read` cover, so a failure here isn't reported on its own.
         if await flush() != nil { actionError = nil }

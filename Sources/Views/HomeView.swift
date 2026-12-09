@@ -69,16 +69,16 @@ final class HomeLayoutStore {
 
 struct ForumsHomeView: View {
     @Binding var path: [Dest]
-    /// Unread activity (the bell's count) and how to open the activity feed, for the
-    /// "Recent activity" button beside the summary bar (dcamp.js mountRecentActivity).
-    var activityUnread = 0
-    var openActivity: () -> Void = {}
     /// New's count (topics with unread posts, plus mentions outside them, unread DMs and
-    /// new reactions), how to open the New page, and how to re-read the count (on
+    /// new reactions), how to open the New window, and how to re-read the count (on
     /// appear, so also on return from a topic).
     var newCount = 0
-    var openNew: () -> Void = {}
     var refreshNew: () async -> Void = {}
+    /// The New list, expanded under its pill like the summary, and how to open a row.
+    var newStore: NewForYouStore? = nil
+    var openNewEntry: (NewForYouEntry) -> Void = { _ in }
+    @State private var newExpanded = false
+    @Environment(SummaryPin.self) private var pin
     @State private var showEmailSummaries = false
     @Environment(SessionStore.self) private var session
     @Environment(UIStrings.self) private var uiStrings
@@ -121,22 +121,10 @@ struct ForumsHomeView: View {
                     }
                 }
 
-                // On a phone the New pill sits beside the window picker, where it always
-                // fits; after Recent activity the line was full, so a count made it wrap.
-                SummarizeBar(kind: .home, besideWindow: hSize == .compact ? AnyView(newPill) : nil) {
-                    Button(action: openActivity) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "clock.arrow.circlepath")
-                            Text(T("Recent activity"))
-                            if activityUnread > 0 { UnreadPip(count: activityUnread, fontSize: 11) }
-                        }
-                        .dcFont(size: 14, weight: .semibold).foregroundStyle(Color.dcInk)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Color.dcPanel, in: Capsule())
-                        .overlay(Capsule().stroke(Color.dcLineStrong, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("recent-activity")
+                // On a phone the New pill sits beside the window picker, where it always fits.
+                // (New replaced the Recent activity pill; the full feed is the bell's "See all activity".)
+                SummarizeBar(kind: .home, besideWindow: hSize == .compact ? AnyView(newPill) : nil,
+                             otherOpen: newExpanded, onExpand: { withAnimation { newExpanded = false } }) {
                     if hSize != .compact { newPill }
                     Button { showEmailSummaries = true } label: {
                         Text(T("Email summaries") + " →").dcFont(size: 14).foregroundStyle(Color.dcMuted)
@@ -144,6 +132,13 @@ struct ForumsHomeView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("email-summaries")
+                }
+
+                if newExpanded, let newStore {
+                    NewForYouInlinePanel(store: newStore, onOpen: openNewEntry) {
+                        pin.clear(); pin.newForYou = true; pin.title = T("New")
+                        withAnimation { newExpanded = false }
+                    }
                 }
 
                 grid(layout.visible(mainKeys), section: mainKeys)
@@ -212,16 +207,18 @@ struct ForumsHomeView: View {
 
     /// Same pill as Recent activity, its red count first (#11).
     private var newPill: some View {
-        Button(action: openNew) {
+        // Opens and closes the list below, like Show/Hide summary.
+        Button { withAnimation { newExpanded.toggle() } } label: {
             HStack(spacing: 6) {
                 if newCount > 0 { UnreadPip(count: newCount, color: .red, fontSize: 11) }
                 Text(T("New"))
+                Image(systemName: newExpanded ? "chevron.up" : "chevron.down").dcFont(size: 10, weight: .semibold)
             }
             .fixedSize()
             .dcFont(size: 14, weight: .semibold).foregroundStyle(Color.dcInk)
             .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(Color.dcPanel, in: Capsule())
-            .overlay(Capsule().stroke(Color.dcLineStrong, lineWidth: 1))
+            .background(newExpanded ? Color.dcAccent.opacity(0.12) : Color.dcPanel, in: Capsule())
+            .overlay(Capsule().stroke(newExpanded ? Color.dcAccent : Color.dcLineStrong, lineWidth: 1))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)

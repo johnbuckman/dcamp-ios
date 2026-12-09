@@ -53,6 +53,8 @@ actor NewForYouFixtureServer {
     private(set) var reactionsCleared = 0
     /// How many one-message DM reads (`dm_thread`) were sent (for tests).
     private(set) var dmReads = 0
+    /// How many times each action was asked for (for tests).
+    private(set) var requests: [String: Int] = [:]
     /// The last `new_for_you` limit asked for (for tests).
     private(set) var lastListLimit: Int?
     /// The bell and the DM list fail; topics still load (for tests).
@@ -124,6 +126,7 @@ actor NewForYouFixtureServer {
     }
 
     func data(_ action: String, _ params: [String: String]) async throws -> Data {
+        requests[action, default: 0] += 1
         try await Task.sleep(for: latency)     // like a real round trip
         if signedOut { throw DcampAPI.APIError(message: "Please log in to use dcamp.", code: nil) }
         if extrasDown && (action == "activity_feed" || action == "dm_conversations") { throw failure() }

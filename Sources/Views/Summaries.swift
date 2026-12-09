@@ -58,7 +58,11 @@ struct SummarizeBar<Extra: View>: View {
     /// pill on a phone, where that line has room to spare and nothing then shifts when
     /// its count comes and goes).
     var besideWindow: AnyView? = nil
-    /// Shown after the buttons (the home page's Recent activity, Email summaries).
+    /// Something else opened under the bar (the home page's New list): close the summary,
+    /// as the web does. `onExpand` is told when the summary opens, so that can close.
+    var otherOpen = false
+    var onExpand: () -> Void = {}
+    /// Shown after the buttons (the home page's Email summaries).
     @ViewBuilder var extra: () -> Extra
 
     @Environment(SummaryPin.self) private var pin
@@ -83,6 +87,12 @@ struct SummarizeBar<Extra: View>: View {
     private var haveSummary: Bool { html != nil && shownWindow == window }
 
     var body: some View {
+        bar
+            .onChange(of: expanded) { _, open in if open { onExpand() } }
+            .onChange(of: otherOpen) { _, open in if open { expanded = false } }
+    }
+
+    private var bar: some View {
         VStack(alignment: .leading, spacing: 10) {
             FlowLayout(hSpacing: 10, vSpacing: 8) {
                 Menu {

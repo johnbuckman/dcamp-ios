@@ -56,10 +56,11 @@ struct SharedLink: Identifiable, Equatable {
 final class SummaryPin {
     var kind: SummaryKind?
     var bookmarks = false
+    var newForYou = false        // the New page, docked (its "Show in sidebar")
     var days: Int = 7
     var title: String = "Summary"
-    var visible: Bool { kind != nil || bookmarks }
-    func clear() { kind = nil; bookmarks = false }
+    var visible: Bool { kind != nil || bookmarks || newForYou }
+    func clear() { kind = nil; bookmarks = false; newForYou = false }
 }
 
 /// Summary target, shared by the summarize bar and the pinned sidebar.
