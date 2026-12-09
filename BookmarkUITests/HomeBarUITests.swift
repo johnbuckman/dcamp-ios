@@ -28,10 +28,11 @@ final class HomeBarUITests: XCTestCase {
         XCTAssertEqual(go.label, "Hide summary")
     }
 
-    func testRecentActivityEmailSummariesAndHelpAreOnHome() {
+    /// New replaced the Recent activity pill (v1.35); the full feed is the bell's See all activity.
+    func testEmailSummariesAndHelpAreOnHome() {
         let app = launchHome()
-        XCTAssertTrue(app.buttons["recent-activity"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["email-summaries"].exists)
+        XCTAssertTrue(app.buttons["email-summaries"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["recent-activity"].exists)
         XCTAssertTrue(app.buttons["open-help"].exists)
         app.buttons["open-help"].tap()
         XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 5))

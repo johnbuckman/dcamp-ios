@@ -40,7 +40,7 @@ struct MainView: View {
                 Group {
                     if summaryPin.bookmarks { BookmarkSidebarView(onOpen: openBookmark) }
                     else if summaryPin.newForYou {
-                        NewForYouSidebarView(store: newStore, pathDepth: path.count) { openNewEntry($0, fromSidebar: true) }
+                        NewForYouSidebarView(store: newStore, route: path) { openNewEntry($0, fromSidebar: true) }
                     }
                     else { SummarySidebarView() }
                 }.frame(width: 340)
@@ -281,7 +281,7 @@ struct MainView: View {
                 router.threadSiblings = [100, 101]
                 path = [.comment(100, 12)]
             }
-            else if screen != "home" { path = [.bookmarks] }
+            else if screen != "home" && screen != "bell" && screen != "activity" && screen != "new-sidebar" { path = [.bookmarks] }
             return
         }
         #endif

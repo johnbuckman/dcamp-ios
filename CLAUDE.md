@@ -227,7 +227,7 @@ pass with the `SIMCTL_CHILD_` prefix:
 | `DCAMP_SMOKE_MSG` / `_POST` / `_NOTIF` / `_M56` | run API smokes, print results to **stderr** |
 | `DCAMP_SHOT_SCREEN` = `board｜thread｜shortthread｜chat｜dms｜dm｜settings｜notifs｜ipadsummary` (`DCAMP_SHOT_THREAD=<id>` picks the thread, `DCAMP_SHOT_BOARD=<id>` the forum; Blog = 5, Docs = 6) | jump straight to a screen **and skip the push prompt** (`notifs` opens the bell sheet: unread rows only) |
 | `DCAMP_SHOT_QUERY=<q>` (+ `DCAMP_SHOT_MORE=1`) | with `DCAMP_SHOT_SCREEN=search`: pre-fill the search query (sim text input doesn't register); `_MORE` expands the "Show N more results…" tail after 3s |
-| `DCAMP_BOOKMARKS_TEST=populated` + `DCAMP_BOOKMARKS_SCREEN` = `home｜bookmarks｜thread｜reply｜big｜anchored-navigation｜dm｜dm-search｜search｜bell｜activity` | offline fixture (`BookmarkFixture.swift`, DEBUG only): signs in a test member and serves bookmarks, a thread, a 100-message DM (paged 40 at a time) and one DM search hit, with no server; `dm-search` opens that DM at message 5; `reply` opens topic 101 at reply 1036 (a link to a reply); `big` opens topic 102, 400 formatted replies with a photo in every 8th; `bell` opens the bell sheet (unread rows), `activity` the full Recent activity feed |
+| `DCAMP_BOOKMARKS_TEST=populated` + `DCAMP_BOOKMARKS_SCREEN` = `home｜bookmarks｜thread｜reply｜big｜anchored-navigation｜dm｜dm-search｜search｜bell｜activity` | offline fixture (`BookmarkFixture.swift`, DEBUG only): signs in a test member and serves bookmarks, a thread, a 100-message DM (paged 40 at a time) and one DM search hit, with no server; `dm-search` opens that DM at message 5; `reply` opens topic 101 at reply 1036 (a link to a reply); `big` opens topic 102, 400 formatted replies with a photo in every 8th; `bell` opens the bell sheet (unread rows), `activity` the full activity feed (the bell's See all activity) |
 | `DCAMP_BOOKMARKS_CANPOST=1` / `DCAMP_THREAD_RETRY_SECS=<s>` / `DCAMP_FLAG_REFETCH=1` (with the bookmark fixture) | the member can post, so topics and DMs show a composer (without it, fixture UI tests have none); the opening retry of a failed topic load waits `<s>` seconds instead of 3; repeat whole-topic reads mark their replies ` REFETCHED#<n>`. Topic modes: `thread-load-error` (first `message` fails), `thread-gone-then-ok` (first answers "not found": not retried by itself), `thread-reload-error`, `thread-auth-lost`, `thread-poll-auth-lost`, `thread-total-mismatch` (the short answer counts one reply too many) |
 | `DCAMP_SLOW_IMAGES=1` (with the bookmark fixture) | ten photos in replies 1026–1035 of topic 101 that arrive late (the first after 1 s, then every 0.4 s); even ids carry a Trix-style size, odd ids none. `=all` puts one in every reply of 101 (each 0.3 s late), for scroll checks. Topic 102 (`big`) always has its photos, 0.3 s each, with or without this flag. Each fetch is logged to stderr as `FIXTURE-IMAGE requested …` |
 | `DCAMP_NEW_TEST` = `populated｜empty｜error｜topics-error｜read-error｜late｜many` (with `DCAMP_BOOKMARKS_TEST=populated`; `DCAMP_BOOKMARKS_SCREEN=new` opens the New page, `=new-sidebar` docks it on the left) | offline `new_for_you` / `new_for_you_read` (`NewForYouFixture.swift`): 36 topics over two pages with a same-second tie at the page break, forward-only read positions, and opening a topic marks it read. `error` fails the list, bell and DM list, `topics-error` only the list, `read-error` fails marks, `late` lands a reply on topic 101 just before the first mark (it must stay unread), `many` makes 236 topics (a three-digit count). Only while it is set, it also serves `activity_feed`/`activity_read` (mentions in topic 100 and the Chat Room) and `dm_conversations`/`mark_read` (group DM 8 with 2 unread), with read state. Its bell has a reaction roundup too, cleared by `boosts=1` or a whole-bell read, but not by `mark_read` (so tests show the app clears it). Unit tests drive it through hooks: `newActivity()`, `addToBell`, `serveStale(mid:)`, and switches for the bell/DM list, marks and the sign-in failing |
@@ -323,13 +323,17 @@ bot replies; coffee-cup app icon.
   Timed DM refreshes send `idle=<secs>`; the server skips mark-active / Basecamp ping sync when
   idle > 300 (`dcamp_dm_thread_json`, /d lib/dcamp_app.tcl 1.201).
 - **New for you (#11)**: a "New" pill on home (beside the window picker on a phone, after Show
-  summary on iPad/Mac; red count = `new_for_you` `total_topics` plus mentions outside those topics,
-  unread DMs and one for the reaction roundup) expands the list inline under the
+  summary on iPad/Mac; red count = `new_for_you` `total_topics` only, as on the web: mentions, DMs and
+  reactions are rows but the bell and the DM card count them) expands the list inline under the
   button row like the summary (`NewForYouInlinePanel`, v1.35; it replaced the home "Recent activity"
   pill — the full feed is the bell's "See all activity"). "Show in sidebar" docks it on the left
   (`SummaryPin.newForYou` → `NewForYouSidebarView`); there a clicked row STAYS, highlighted
   (`NewForYouStore.keep` / `sidebarEntries`), until another is clicked, and each click replaces the
-  screen the panel opened last instead of stacking. The full page `NewForYouView` (`Dest.newForYou`)
+  screen the panel opened last instead of stacking; it re-reads itself 1.5 s after any navigation
+  (after the visit lands; skipped when home's own refresh already started). Opening New closes the
+  summary and the reverse (`SummarizeBar` `otherOpen` / `onExpand`). Panel and sidebar rows have an
+  always-visible Mark read (`NewForYouMarkButton`), sent at once. Keep accessibility identifiers off
+  the panels' containers (they're on the titles): a container's identifier replaces its rows'. The full page `NewForYouView` (`Dest.newForYou`)
   is now only reached by the `DCAMP_BOOKMARKS_SCREEN=new` hook. One row per topic with unread posts, merged with
   unread mentions (bell `activity_feed`, kind `mention`; one in a listed topic only badges that
   topic's row), DM conversations with `unread` > 0, and the bell's reaction roundup (`boostsum`,
@@ -347,8 +351,10 @@ bot replies; coffee-cup app icon.
   when the page goes away (home or into a topic), before refresh / Mark all read, or on background. Undo: `UndoResponder`
   is an invisible first responder owning the store's `UndoManager` — iOS shake-to-undo needs a
   first responder, and on Mac nothing answers Edit ▸ Undo's `undo:` otherwise. The count is
-  fetched (`limit=1`, or up to 200 rows when there are mentions to fold or hidden loaded rows to check) on home appear / refresh, never on a timer (~1 s per call); leaving New only sends its held marks
-  (Back would otherwise count twice), and a count that crosses a mark asks again.
+  fetched (`limit=1`, or `rows + 20` when loaded rows are hidden here, to check them) on home appear / refresh, never on a timer (~1 s per call); leaving New only sends its held marks
+  (Back would otherwise count twice), and a count that crosses a mark asks again. While the home
+  panel or the sidebar shows a loaded list, the count is that list's in-place refresh (it re-reads
+  itself as home reappears; one fetch of each, not two).
   The avatar menu's Mark everything also marks New through a fresh `snapshot`.
 - **Share a link to a DM (v1.27)**: target `DcampShare` (`ShareExtension/`, iOS/iPad only —
   `platformFilter: iOS`, not in the Mac build) puts "dcamp" in Safari/Brave share sheets. It has

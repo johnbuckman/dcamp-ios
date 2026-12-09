@@ -236,7 +236,7 @@ struct ThreadDetailView: View {
         .onChange(of: scrollTick) { withAnimation { proxy.scrollTo("composer", anchor: .bottom) } }
         .onChange(of: jumpTo) { _, id in
             guard let id else { return }
-            withAnimation { proxy.scrollTo("c-\(id)", anchor: .center) }
+            withAnimation { proxy.scrollTo("c-\(id)", anchor: .top) }   // its start, to read down from
             jumpTo = nil
         }
         // As the bottom composer grows while typing, keep it (and the cursor) on screen
@@ -310,7 +310,9 @@ struct ThreadDetailView: View {
             guard !Task.isCancelled else { return }
             switch entryPosition ?? .top {
             case .comment(let id):
-                pin = ScrollPin(id: "c-\(id)", anchor: commentAnchor == id ? .center : .top)
+                // Always its start at the top, to read down from (centred, a long reply
+                // started above the screen).
+                pin = ScrollPin(id: "c-\(id)", anchor: .top)
             case .bottom:
                 pin = ScrollPin(id: "thread-bottom", anchor: .bottom)
             case .top:
