@@ -40,7 +40,11 @@ struct ThreadDetailView: View {
     @State private var collapsedHead = 10       // how many of `comments` are the head (the rest is the tail)
     @State private var loadingAll = false
     @State private var loading = false
-    @State private var loadError: String?        // the first load failed: shown in place of the topic, with Try again
+    @State private var loadGen = 0               // newest load(); an older one finishing doesn't clear `loading`
+    @State private var loadError: String?        // a load failed with nothing shown yet: shown in place of the topic, with Try again
+    @State private var loadErrorTransient = true // worth retrying by itself (network, 5xx); a missing topic isn't
+    @State private var retrying = false          // Try again is running (its own spinner; quiet retries don't grey it)
+    @State private var jumpTo: Int?              // a link to a reply in this topic: scroll to it
     @State private var rowChanges = 0            // bumped when Follow/Mute land, so an older reload can't undo them
     @State private var editingMessage: MessageDetail?
     @State private var editingComment: Comment?
@@ -162,7 +166,12 @@ struct ThreadDetailView: View {
                     ContentUnavailableView {
                         Label(T("Couldn’t load this thread"), systemImage: "exclamationmark.triangle")
                     } description: { Text(loadError) } actions: {
-                        Button(T("Try again")) { Task { await load() } }.disabled(loading)
+                        Button {
+                            Task { retrying = true; await load(); retrying = false }
+                        } label: {
+                            if retrying { ProgressView() } else { Text(T("Try again")) }
+                        }
+                        .disabled(retrying)
                     }
                     .accessibilityIdentifier("thread-load-error")
                 }
@@ -220,6 +229,11 @@ struct ThreadDetailView: View {
             ComposeView(mode: .editComment(comment: c)) { _ in Task { await load() } }
         }
         .onChange(of: scrollTick) { withAnimation { proxy.scrollTo("composer", anchor: .bottom) } }
+        .onChange(of: jumpTo) { _, id in
+            guard let id else { return }
+            withAnimation { proxy.scrollTo("c-\(id)", anchor: .center) }
+            jumpTo = nil
+        }
         // As the bottom composer grows while typing, keep it (and the cursor) on screen
         // instead of letting it run off the bottom of the page. Only reacts to GROWTH,
         // so opening the thread never yanks the view down to the composer.
@@ -264,13 +278,18 @@ struct ThreadDetailView: View {
             if first { entryPosition = nil; pin = nil; positioned = false }
             await load()
             guard first else { positioned = true; return await poll() }
-            // A failed first load is retried quietly on the poll's pace (its error stays on
-            // screen) until it, or Try again, works; only then is there a place to open at.
-            var ticks = 0   // quarter seconds: a Try again that works is noticed quickly
+            // A failed first load is retried quietly (its error stays on screen) until it, or
+            // Try again, works; only then is there a place to open at. Only errors that may pass
+            // (network, server errors) are retried, every 3 s and backing off to a minute; a
+            // missing topic or an unreadable reply waits for Try again.
+            var ticks = 0, wait = Self.autoRetryTicks   // quarter seconds: a Try again that works is noticed quickly
             while message == nil, loadError != nil, !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 ticks += 1
-                if ticks % 12 == 0, message == nil, !loading, !Task.isCancelled { await load() }
+                if ticks >= wait, loadErrorTransient, message == nil, !loading, !Task.isCancelled {
+                    await load()
+                    ticks = 0; wait = min(wait * 2, 240)
+                }
             }
             guard !Task.isCancelled else { return }
             entryPosition = initialReadingPosition
@@ -693,11 +712,21 @@ struct ThreadDetailView: View {
         }
     }
 
+    /// A link in a post. Another topic opens in place; a link to this topic (the "wrote:"
+    /// link of a quoted reply) keeps it and scrolls to the reply, loading the whole topic
+    /// first if that reply is in the collapsed middle. (Clearing the topic and setting the
+    /// same id left a blank page: the opening task only reruns when the id changes.)
     private func route(_ token: String) {
-        let path = token.hasPrefix("/") ? String(token.dropFirst()) : token
-        let parts = path.split(separator: "/")
-        if parts.count >= 2, parts[0] == "message", let id = Int(parts[1].prefix(while: { $0.isNumber })) {
-            message = nil; resetCollapse(); currentID = id
+        guard let id = DcampRoute.messageID(from: token) else { return }
+        guard id == currentID else { goto(id); return }
+        guard let cid = DcampRoute.commentID(from: token), cid > 0 else { return }
+        if visibleComments.contains(where: { $0.id == cid }) { jumpTo = cid; return }
+        guard hiddenMiddle > 0, !loadingAll else { return }
+        loadingAll = true
+        showAll = true
+        Task {
+            if await load() { jumpTo = cid } else { showAll = false }
+            loadingAll = false
         }
     }
 
@@ -711,12 +740,16 @@ struct ThreadDetailView: View {
         return p
     }
 
-    /// Load (or reload) the topic. A failed first load shows an error with Try again in place of
-    /// the topic; a failed reload (after pin, delete, edit, "Load all"…) keeps what's shown and
-    /// says so. Returns whether it loaded.
+    /// Load (or reload) the topic. If nothing is shown yet, a failure shows an error with Try
+    /// again in place of the topic. A failed reload (after pin, delete, edit, "Load all"…) keeps
+    /// what's shown and says so in an alert. An expired login signs out; a cancelled request, or
+    /// one for a topic left meanwhile, stays silent. Returns whether it loaded.
     @discardableResult
     private func load() async -> Bool {
-        loading = true; defer { loading = false }
+        loadGen &+= 1
+        let gen = loadGen
+        loading = true; defer { if loadGen == gen { loading = false } }
+        let startedEmpty = message == nil
         #if DEBUG
         if ThreadReadingFixture.mode != nil {
             let response = ThreadReadingFixture.response
@@ -744,13 +777,15 @@ struct ThreadDetailView: View {
             loadError = nil
             return true
         } catch {
-            // Leaving the screen or switching topics cancels the request: nothing to report.
-            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
-                || currentID != requestedID { return false }
+            // Cancelled (left the screen, or the opening task restarted) or now on another
+            // topic: nothing to report. (DcampAPI reports a cancelled request as a network
+            // error, so Task.isCancelled is the check that works.)
+            if Task.isCancelled || currentID != requestedID { return false }
             if let e = error as? DcampAPI.APIError, e.isAuthLost { await session.authLost(); return false }
             let text = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription
-            if message == nil { loadError = text }
-            else { fail(T("Couldn’t refresh thread"), error) }
+            if message == nil { loadError = text; loadErrorTransient = Self.isTransient(error) }
+            else if !startedEmpty { fail(T("Couldn’t refresh thread"), error) }
+            // (started with nothing shown and another load got there first: nothing to report)
             return false
         }
     }
@@ -766,9 +801,28 @@ struct ThreadDetailView: View {
         loadingAll = true
         showAll = true
         Task {
-            if !(await load()) { showAll = false }   // still collapsed: keep polling the collapsed window
+            if !(await load()) { showAll = false }   // didn't load: back to the collapsed window the poll merges into
             loadingAll = false
         }
+    }
+
+    /// Worth retrying by itself: can't reach the server, or a server error. A topic the
+    /// server says is gone (`api`), a reply it can't read (`decode`) or a 4xx won't change.
+    static func isTransient(_ error: Error) -> Bool {
+        guard let code = (error as? DcampAPI.APIError)?.code else { return true }
+        if code == "api" || code == "decode" { return false }
+        if code.hasPrefix("http4") { return false }
+        return true
+    }
+    /// Quarter seconds before the first quiet retry of a failed first load (3 s). Tests can
+    /// slow it (`DCAMP_THREAD_RETRY_SECS`, offline fixture only) to prove Try again works.
+    private static var autoRetryTicks: Int {
+        #if DEBUG
+        if BookmarkFixture.enabled, let s = ProcessInfo.processInfo.environment["DCAMP_THREAD_RETRY_SECS"].flatMap(Double.init) {
+            return max(1, Int(s * 4))
+        }
+        #endif
+        return 12
     }
 
     /// Last comment of the collapsed head window — the "Load all" row goes after it.
@@ -800,10 +854,21 @@ struct ThreadDetailView: View {
         #if DEBUG
         if ThreadReadingFixture.mode != nil { return }
         #endif
-        if message == nil { return }   // the opening task retries a failed first load
+        // Nothing shown: load it rather than poll (the opening task's retries have ended).
+        // A failure that won't pass by itself waits for Try again.
+        if message == nil {
+            if !loading, loadError == nil || loadErrorTransient { await load() }
+            return
+        }
         let revision = bookmarks.revision, requestedID = currentID
-        guard let resp: MessageResponse = try? await api.call("message", ThreadPoll.params(requestedID)),
-              currentID == requestedID else { return }   // polls stay quiet; ignore a reply for another topic
+        let resp: MessageResponse
+        do { resp = try await api.call("message", ThreadPoll.params(requestedID)) }
+        catch {
+            // Polls stay quiet, except an expired login: sign out rather than poll forever.
+            if let e = error as? DcampAPI.APIError, e.isAuthLost, currentID == requestedID { await session.authLost() }
+            return
+        }
+        guard currentID == requestedID else { return }   // ignore a reply for another topic
         bookmarks.applyThread(resp.bookmarks, messageID: requestedID, at: revision)
         let u = ThreadPoll.merge(shown: comments, collapsedTotal: collapsedTotal, response: resp)
         if let c = u.comments { comments = c }

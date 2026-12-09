@@ -50,7 +50,8 @@ actor BookmarkFixtureServer {
     /// `muted:"yes"`; `mute-no-following` applies it and leaves `following` out of the reply.
     private var following: [Int: Bool] = [:]
     private var muted: [Int: Bool] = [:]
-    /// `message` calls so far (thread-load-error fails the first, thread-reload-error all but the first).
+    /// `message` calls so far (thread-load-error and thread-gone-then-ok fail the first,
+    /// thread-reload-error and thread-poll-auth-lost all but the first).
     private var messageCalls = 0
 
     init() {
@@ -100,8 +101,11 @@ actor BookmarkFixtureServer {
         case "message":
             messageCalls += 1
             if BookmarkFixture.mode == "thread-load-error", messageCalls == 1 { throw failure() }
+            if BookmarkFixture.mode == "thread-gone-then-ok", messageCalls == 1 {
+                throw DcampAPI.APIError(message: "Topic not found", code: "api")   // not worth retrying by itself
+            }
             if BookmarkFixture.mode == "thread-reload-error", messageCalls > 1 { throw failure() }
-            if BookmarkFixture.mode == "thread-auth-lost" {
+            if BookmarkFixture.mode == "thread-auth-lost" || (BookmarkFixture.mode == "thread-poll-auth-lost" && messageCalls > 1) {
                 throw DcampAPI.APIError(message: "Please log in to continue.", code: nil)
             }
             let mid = Int(params["id"] ?? "") ?? 100
@@ -124,7 +128,10 @@ actor BookmarkFixtureServer {
                 let photo = !photos.contains(id) ? ""
                     : id % 2 == 0 ? "<figure class=\"attachment attachment--preview\" data-trix-attachment=\"{&quot;contentType&quot;:&quot;image/png&quot;,&quot;height&quot;:900,&quot;width&quot;:1200}\"><img src=\"\(src)\" width=\"1200\" height=\"900\"></figure>"
                     : "<div><img src=\"\(src)\"></div>"
-                let text = mid != 102 ? "<p>Reply \(id): saved comment destination.</p>"
+                // Reply 36 of topic 100 links back to reply 12 of the same topic, like a quote's
+                // "wrote:" link (12 is in the collapsed middle unless the whole topic is shown).
+                let text = mid == 100 && $0 == 36 ? "<p>Reply 36: as <a href=\"#/message/100?c=12\">reply twelve</a> said.</p>"
+                    : mid != 102 ? "<p>Reply \(id): saved comment destination.</p>"
                     : "<div>Reply \(id): I tried the <strong>new profile</strong> with a finer grind and it ran much slower than before.<br><br>"
                     + "Settings were <em>18 g in, 36 g out</em>, about 32 seconds. See <a href=\"https://decentespresso.com/docs\">the docs</a> for the rest.<br><br>"
                     + "Anyone else seeing this on the latest firmware? It started after the update last week.</div>"
