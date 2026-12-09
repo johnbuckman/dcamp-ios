@@ -390,7 +390,12 @@ struct ZoomableTrixImage: View {
     /// The loaded picture: in its reserved box when the size is known, else fitted.
     @ViewBuilder private func sized(_ img: Image) -> some View {
         if let r = aspect {
-            img.aspectRatio(r, contentMode: .fit).frame(maxWidth: min(Self.maxWidth, Self.maxHeight * r))
+            // The box keeps the recorded ratio; the picture is FITTED inside it. Giving the
+            // image itself the ratio would stretch it when the recorded size is wrong (old
+            // HEIC uploads recorded 3024x4032 but were stored as 512x512 thumbnails).
+            Color.clear.aspectRatio(r, contentMode: .fit)
+                .frame(maxWidth: min(Self.maxWidth, Self.maxHeight * r))
+                .overlay { img.scaledToFit() }
         } else {
             img.scaledToFit().frame(maxWidth: Self.maxWidth, maxHeight: Self.maxHeight)
         }
