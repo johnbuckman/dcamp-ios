@@ -30,7 +30,8 @@ final class ThreadLoadErrorUITests: XCTestCase {
 
     /// The topic retries a passing failure by itself, with no tap.
     func testFirstLoadErrorRetriesByItself() {
-        let app = launch("thread-load-error", retrySecs: 1)
+        // 3 s, not 1: long enough for the test to see the error before the retry clears it.
+        let app = launch("thread-load-error", retrySecs: 3)
         XCTAssertTrue(app.staticTexts["Couldn’t load this thread"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["thread-subject"].waitForExistence(timeout: 8), "recovered without Try again")
     }
