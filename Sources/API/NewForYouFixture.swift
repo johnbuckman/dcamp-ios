@@ -55,6 +55,9 @@ actor NewForYouFixtureServer {
     private(set) var dmReads = 0
     /// How many times each action was asked for (for tests).
     private(set) var requests: [String: Int] = [:]
+    /// `new_for_you` answers this slowly instead (for tests timing marks against a read).
+    private var listLatency: Duration?
+    func setListLatency(_ d: Duration) { listLatency = d }
     /// The last `new_for_you` limit asked for (for tests).
     private(set) var lastListLimit: Int?
     /// The bell and the DM list fail; topics still load (for tests).
@@ -127,7 +130,7 @@ actor NewForYouFixtureServer {
 
     func data(_ action: String, _ params: [String: String]) async throws -> Data {
         requests[action, default: 0] += 1
-        try await Task.sleep(for: latency)     // like a real round trip
+        try await Task.sleep(for: action == "new_for_you" ? listLatency ?? latency : latency)   // like a real round trip
         if signedOut { throw DcampAPI.APIError(message: "Please log in to use dcamp.", code: nil) }
         if extrasDown && (action == "activity_feed" || action == "dm_conversations") { throw failure() }
         switch action {

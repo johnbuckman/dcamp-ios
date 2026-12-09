@@ -229,9 +229,10 @@ pass with the `SIMCTL_CHILD_` prefix:
 | `DCAMP_SHOT_QUERY=<q>` (+ `DCAMP_SHOT_MORE=1`) | with `DCAMP_SHOT_SCREEN=search`: pre-fill the search query (sim text input doesn't register); `_MORE` expands the "Show N more results…" tail after 3s |
 | `DCAMP_BOOKMARKS_TEST=populated` + `DCAMP_BOOKMARKS_SCREEN` = `home｜bookmarks｜thread｜reply｜big｜anchored-navigation｜dm｜dm-search｜search｜bell｜activity` | offline fixture (`BookmarkFixture.swift`, DEBUG only): signs in a test member and serves bookmarks, a thread, a 100-message DM (paged 40 at a time) and one DM search hit, with no server; `dm-search` opens that DM at message 5; `reply` opens topic 101 at reply 1036 (a link to a reply); `big` opens topic 102, 400 formatted replies with a photo in every 8th; `bell` opens the bell sheet (unread rows), `activity` the full activity feed (the bell's See all activity) |
 | `DCAMP_BOOKMARKS_CANPOST=1` / `DCAMP_THREAD_RETRY_SECS=<s>` / `DCAMP_FLAG_REFETCH=1` (with the bookmark fixture) | the member can post, so topics and DMs show a composer (without it, fixture UI tests have none); the opening retry of a failed topic load waits `<s>` seconds instead of 3; repeat whole-topic reads mark their replies ` REFETCHED#<n>`. Topic modes: `thread-load-error` (first `message` fails), `thread-gone-then-ok` (first answers "not found": not retried by itself), `thread-reload-error`, `thread-auth-lost`, `thread-poll-auth-lost`, `thread-total-mismatch` (the short answer counts one reply too many) |
+| `DCAMP_SUMMARY_FAIL=1` (with the bookmark fixture) | the first home summary build (not a peek) fails after 10 s, so the summary shows its error and Try again works |
 | `DCAMP_SLOW_IMAGES=1` (with the bookmark fixture) | ten photos in replies 1026–1035 of topic 101 that arrive late (the first after 1 s, then every 0.4 s); even ids carry a Trix-style size, odd ids none. `=all` puts one in every reply of 101 (each 0.3 s late), for scroll checks. Topic 102 (`big`) always has its photos, 0.3 s each, with or without this flag. Each fetch is logged to stderr as `FIXTURE-IMAGE requested …` |
-| `DCAMP_NEW_TEST` = `populated｜empty｜error｜topics-error｜read-error｜late｜many` (with `DCAMP_BOOKMARKS_TEST=populated`; `DCAMP_BOOKMARKS_SCREEN=new` opens the New page, `=new-sidebar` docks it on the left) | offline `new_for_you` / `new_for_you_read` (`NewForYouFixture.swift`): 36 topics over two pages with a same-second tie at the page break, forward-only read positions, and opening a topic marks it read. `error` fails the list, bell and DM list, `topics-error` only the list, `read-error` fails marks, `late` lands a reply on topic 101 just before the first mark (it must stay unread), `many` makes 236 topics (a three-digit count). Only while it is set, it also serves `activity_feed`/`activity_read` (mentions in topic 100 and the Chat Room) and `dm_conversations`/`mark_read` (group DM 8 with 2 unread), with read state. Its bell has a reaction roundup too, cleared by `boosts=1` or a whole-bell read, but not by `mark_read` (so tests show the app clears it). Unit tests drive it through hooks: `newActivity()`, `addToBell`, `serveStale(mid:)`, and switches for the bell/DM list, marks and the sign-in failing |
-| `DCAMP_BOOKMARKS_TEST` = `activity｜activity-caught-up｜activity-error｜activity-flaky｜activity-then-fail｜activity-read-error｜activity-auth-lost` | the activity feed (bell / Recent activity) offline: `activity` = one unread mention + read history, `-caught-up` = read history only, `-error` = every load fails, `-flaky` = the first load fails then as `activity`, `-then-fail` = caught up then every load fails, `-read-error` = `activity_read` fails, `-auth-lost` = the load answers "Please log in…". Other modes fail `activity_feed` |
+| `DCAMP_NEW_TEST` = `populated｜empty｜error｜topics-error｜read-error｜late｜many` (with `DCAMP_BOOKMARKS_TEST=populated`; `DCAMP_BOOKMARKS_SCREEN=new` opens the New page, `=new-sidebar` docks it on the left) | offline `new_for_you` / `new_for_you_read` (`NewForYouFixture.swift`): 36 topics over two pages with a same-second tie at the page break, forward-only read positions, and opening a topic marks it read. `error` fails the list, bell and DM list, `topics-error` only the list, `read-error` fails marks, `late` lands a reply on topic 101 just before the first mark (it must stay unread), `many` makes 236 topics (a three-digit count). Only while it is set, it also serves `activity_feed`/`activity_read` (mentions in topic 100 and the Chat Room) and `dm_conversations`/`mark_read` (group DM 8 with 2 unread), with read state. Its bell has a reaction roundup too, cleared by `boosts=1` or a whole-bell read, but not by `mark_read` (so tests show the app clears it). Unit tests drive it through hooks: `newActivity()`, `addToBell`, `serveStale(mid:)`, a per-action `requests` counter, and switches for the bell/DM list, marks and the sign-in failing |
+| `DCAMP_BOOKMARKS_TEST` = `activity｜activity-caught-up｜activity-error｜activity-flaky｜activity-then-fail｜activity-read-error｜activity-auth-lost` | the activity feed (bell / See all activity) offline: `activity` = one unread mention + read history, `-caught-up` = read history only, `-error` = every load fails, `-flaky` = the first load fails then as `activity`, `-then-fail` = caught up then every load fails, `-read-error` = `activity_read` fails, `-auth-lost` = the load answers "Please log in…". Other modes fail `activity_feed` |
 
 ```bash
 env SIMCTL_CHILD_DCAMP_SMOKE_EMAIL="$TEST_EMAIL" \
@@ -329,12 +330,14 @@ bot replies; coffee-cup app icon.
   pill — the full feed is the bell's "See all activity"). "Show in sidebar" docks it on the left
   (`SummaryPin.newForYou` → `NewForYouSidebarView`); there a clicked row STAYS, highlighted
   (`NewForYouStore.keep` / `sidebarEntries`), until another is clicked, and each click replaces the
-  screen the panel opened last instead of stacking; it re-reads itself 1.5 s after any navigation
-  (after the visit lands; skipped when home's own refresh already started). Opening New closes the
-  summary and the reverse (`SummarizeBar` `otherOpen` / `onExpand`). Panel and sidebar rows have an
-  always-visible Mark read (`NewForYouMarkButton`), sent at once. Keep accessibility identifiers off
-  the panels' containers (they're on the titles): a container's identifier replaces its rows'. The full page `NewForYouView` (`Dest.newForYou`)
-  is now only reached by the `DCAMP_BOOKMARKS_SCREEN=new` hook. One row per topic with unread posts, merged with
+  screen the panel opened last instead of stacking. The sidebar re-reads itself 1.5 s after any
+  navigation (once the visit has landed; skipped if the list was read again since, as home's refresh
+  does on Back). A refresh that needs a newer answer than a running one (`freshAfter`) runs again after it. Opening
+  New closes the summary and the reverse (`SummarizeBar` `otherOpen` / `onExpand`; a peek that
+  arrives by itself never closes New). Panel and sidebar rows have an always-visible Mark read
+  (`NewForYouMarkButton`), sent at once. Keep accessibility identifiers off the panels' containers
+  (they're on the titles): a container's identifier replaces its rows'. The full page `NewForYouView`
+  (`Dest.newForYou`) is now only reached by the `DCAMP_BOOKMARKS_SCREEN=new` hook. One row per topic with unread posts, merged with
   unread mentions (bell `activity_feed`, kind `mention`; one in a listed topic only badges that
   topic's row), DM conversations with `unread` > 0, and the bell's reaction roundup (`boostsum`,
   no ids: one "Reactions on your posts" row that opens `Dest.reactions`, cleared with
@@ -351,10 +354,11 @@ bot replies; coffee-cup app icon.
   when the page goes away (home or into a topic), before refresh / Mark all read, or on background. Undo: `UndoResponder`
   is an invisible first responder owning the store's `UndoManager` — iOS shake-to-undo needs a
   first responder, and on Mac nothing answers Edit ▸ Undo's `undo:` otherwise. The count is
-  fetched (`limit=1`, or `rows + 20` when loaded rows are hidden here, to check them) on home appear / refresh, never on a timer (~1 s per call); leaving New only sends its held marks
+  fetched (`limit=1`, or `min(200, rows + 20)` when loaded rows are hidden here, to check them) on home appear / refresh, never on a timer (~1 s per call); leaving New only sends its held marks
   (Back would otherwise count twice), and a count that crosses a mark asks again. While the home
-  panel or the sidebar shows a loaded list, the count is that list's in-place refresh (it re-reads
-  itself as home reappears; one fetch of each, not two).
+  panel or the sidebar shows a loaded list (and no Load more runs), the count is that list's
+  in-place refresh, which the home panel's own refresh shares: one `new_for_you`, `activity_feed`
+  and `dm_conversations` fetch, not two of each.
   The avatar menu's Mark everything also marks New through a fresh `snapshot`.
 - **Share a link to a DM (v1.27)**: target `DcampShare` (`ShareExtension/`, iOS/iPad only —
   `platformFilter: iOS`, not in the Mac build) puts "dcamp" in Safari/Brave share sheets. It has

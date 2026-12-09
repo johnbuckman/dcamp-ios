@@ -35,6 +35,14 @@ enum SummaryLoader {
         return r
     }
 
+    /// What to show for a failed summary: nil when there's nothing to say (cancelled, or
+    /// the login expired, which signs the member out).
+    @MainActor static func message(for error: Error, session: SessionStore) async -> String? {
+        if Task.isCancelled { return nil }
+        if (error as? DcampAPI.APIError)?.isAuthLost == true { await session.authLost(); return nil }
+        return error.localizedDescription
+    }
+
     /// Whole days since a visit, 1…30 (dcamp.js defaultSummaryDays).
     static func daysSince(_ epoch: Int, now: Date = Date()) -> Int {
         let d = Int((now.timeIntervalSince1970 - Double(epoch)) / 86400 + 0.999_999)
@@ -59,10 +67,12 @@ struct SummarizeBar<Extra: View>: View {
     /// its count comes and goes).
     var besideWindow: AnyView? = nil
     /// Something else opened under the bar (the home page's New list): close the summary,
-    /// as the web does. `onExpand` is told when the summary opens, so that can close.
+    /// as the web does. `onExpand` is told when the member opens the summary, so that can
+    /// close; a summary that arrives by itself (a peek) doesn't open while the other is
+    /// open (it's loaded, so opening it later is instant).
     var otherOpen = false
     var onExpand: () -> Void = {}
-    /// Shown after the buttons (the home page's Email summaries).
+    /// Shown after the buttons (on home: the New pill on iPad/Mac, then Email summaries).
     @ViewBuilder var extra: () -> Extra
 
     @Environment(SummaryPin.self) private var pin
@@ -74,11 +84,18 @@ struct SummarizeBar<Extra: View>: View {
     @State private var daysSinceVisit: Int?
     @State private var userPicked = false
     @State private var expanded = false
+    /// Why the last Summarize failed; shown in the panel with Try again.
+    @State private var loadError: String?
+    @Environment(SessionStore.self) private var session
     @State private var html: String?
     @State private var mine: String?
     @State private var asOf: Int?
     @State private var shownWindow: Window?     // the window `html` belongs to
-    @State private var loading = false
+    /// The window a Summarize is building. The spinner shows only while that window is
+    /// picked: another window's cached summary isn't hidden behind it, and one build
+    /// ending doesn't stop another's spinner.
+    @State private var building: Window?
+    private var loading: Bool { building == window }
     @State private var probe: Task<Void, Never>?
 
     private var windowDays: Int {
@@ -88,7 +105,6 @@ struct SummarizeBar<Extra: View>: View {
 
     var body: some View {
         bar
-            .onChange(of: expanded) { _, open in if open { onExpand() } }
             .onChange(of: otherOpen) { _, open in if open { expanded = false } }
     }
 
@@ -127,11 +143,14 @@ struct SummarizeBar<Extra: View>: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(header).dcFont(size: 13, weight: .semibold).foregroundStyle(Color.dcMuted)
-                    if let mine { MentionedCallout(html: mine) }   // home summary
+                    // Home summary; only with this window's summary, not over another's spinner or error.
+                    if let mine, shownWindow == window, loadError == nil, !loading { MentionedCallout(html: mine) }
                     Group {
                         if loading {
                             HStack(spacing: 8) { ProgressView(); Text(T("Summarizing…")).font(.footnote).foregroundStyle(Color.dcMuted) }
                                 .frame(maxWidth: .infinity).padding(.vertical, 20)
+                        } else if let loadError {
+                            SummaryErrorView(message: loadError) { Task { await reload() } }
                         } else if let html {
                             TrixContentView(html: html, paragraphSpacing: 8).dcFont(size: 15)
                         }
@@ -188,6 +207,7 @@ struct SummarizeBar<Extra: View>: View {
         guard w != window else { return }
         window = w
         expanded = false
+        loadError = nil
         probe?.cancel()
         // A topic's peek (dcamp_summary_peek) ignores the window and returns the
         // latest cached summary, which would be shown under the wrong "past N days"
@@ -200,20 +220,31 @@ struct SummarizeBar<Extra: View>: View {
         let w = window, d = windowDays
         guard let r = await SummaryLoader.peek(kind, days: d), !Task.isCancelled, w == window else { return }
         html = r.summary; mine = (r.mine?.isEmpty == false) ? r.mine : nil; asOf = r.asOf; shownWindow = w
-        if show { expanded = true }
+        loadError = nil
+        if show && !otherOpen { expanded = true }
     }
 
     private func toggle() {
         if expanded { expanded = false; return }
         expanded = true
-        if haveSummary { return }                 // already peeked or made: no API call
+        onExpand()
+        // Already peeked or made (no API call), or still being made: don't start a second build.
+        if haveSummary || building == window { return }
         Task { await reload() }
     }
     private func reload() async {
         let w = window
-        loading = true; defer { loading = false }
-        if let r = try? await SummaryLoader.load(kind, days: windowDays) {
-            html = r.html; mine = r.mine; asOf = nil; shownWindow = w
+        building = w; loadError = nil
+        defer { if building == w { building = nil } }
+        do {
+            let r = try await SummaryLoader.load(kind, days: windowDays)
+            // Another window was picked meanwhile: what's shown is that one's, not this.
+            guard w == window else { return }
+            html = r.html; mine = r.mine; asOf = nil; shownWindow = w; loadError = nil
+        } catch {
+            let message = await SummaryLoader.message(for: error, session: session)
+            guard w == window else { return }
+            loadError = message
         }
     }
     private func pinToSidebar() {
@@ -247,9 +278,12 @@ struct MentionedCallout: View {
 /// Persistent iPad side panel showing the pinned summary.
 struct SummarySidebarView: View {
     @Environment(SummaryPin.self) private var pin
+    @Environment(SessionStore.self) private var session
     @State private var html: String?
     @State private var mine: String?
     @State private var loading = true
+    @State private var loadError: String?
+    @State private var retries = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -264,6 +298,9 @@ struct SummarySidebarView: View {
             ScrollView {
                 if loading {
                     ProgressView().padding(.top, 40)
+                } else if let loadError {
+                    // Through .task(id:), so pinning another summary cancels the retry.
+                    SummaryErrorView(message: loadError) { retries += 1 }.padding(14)
                 } else if let html {
                     VStack(alignment: .leading, spacing: 10) {
                         if let mine { MentionedCallout(html: mine) }
@@ -274,15 +311,43 @@ struct SummarySidebarView: View {
             }
         }
         .background(Color.dcBg)
-        .task(id: pinKey) { await load() }
+        .task(id: "\(pinKey)#\(retries)") { await load() }
     }
 
     private var pinKey: String { "\(String(describing: pin.kind))-\(pin.days)" }
     private func load() async {
         guard let kind = pin.kind else { return }
-        loading = true; defer { loading = false }
-        let r = try? await SummaryLoader.load(kind, days: pin.days)
-        html = r?.html; mine = r?.mine
+        // A newer pin replaced this load (its .task was cancelled): leave the panel to it.
+        loading = true; defer { if !Task.isCancelled { loading = false } }
+        loadError = nil
+        do {
+            let r = try await SummaryLoader.load(kind, days: pin.days)
+            guard !Task.isCancelled else { return }
+            html = r.html; mine = r.mine
+        } catch {
+            guard let message = await SummaryLoader.message(for: error, session: session) else { return }
+            html = nil; mine = nil
+            loadError = message
+        }
+    }
+}
+
+/// A summary that couldn't be made: say so, with Try again (not an empty panel).
+struct SummaryErrorView: View {
+    let message: String
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(T("Couldn't load the summary."), systemImage: "exclamationmark.triangle")
+                .dcFont(size: 14, weight: .semibold).foregroundStyle(Color.dcInk)
+                .accessibilityIdentifier("summary-error")   // on the title: a container's id replaces its children's
+            Text(message).font(.footnote).foregroundStyle(Color.dcMuted)
+            Button(T("Try again"), action: retry)
+                .buttonStyle(DCPrimaryButtonStyle())
+                .accessibilityIdentifier("summary-retry")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

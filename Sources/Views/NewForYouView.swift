@@ -341,9 +341,9 @@ struct NewForYouRow: View {
     }
 }
 
-/// New docked on the left (iPad/Mac), from the page's "Show in sidebar", like a pinned
-/// summary or Bookmarks. Rows open on the right and leave the panel at once, so you can
-/// work down the list while it stays put. A mark (swipe or right-click) is sent at once:
+/// New docked on the left (iPad/Mac), from "Show in sidebar" (the home list or the page), like a pinned
+/// summary or Bookmarks. Rows open on the right; the opened row stays, highlighted, until
+/// another is opened, then leaves, so you can work down the list while it stays put. A mark (the row's Mark read button, swipe or right-click) is sent at once:
 /// there's no page to leave, so nothing is held for undo here.
 struct NewForYouSidebarView: View {
     let store: NewForYouStore
@@ -402,16 +402,17 @@ struct NewForYouSidebarView: View {
             let changed = Date()
             refreshSoon = Task {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)   // after the view's visit lands
-                // Back to home re-reads it as home appears: once is enough.
+                // Back to home re-reads it as home appears: once is enough. A refresh still
+                // running from before the navigation runs again after it.
                 guard !Task.isCancelled, store.lastAsked < changed else { return }
-                await store.refreshInPlace()
+                await store.refreshInPlace(freshAfter: changed)
             }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await store.refreshInPlace() } }
         }
         .onAppear { store.listAppeared() }
-        .onDisappear { store.clearKept(); store.listDisappeared() }
+        .onDisappear { store.clearKept(); store.listDisappeared(); refreshSoon?.cancel(); refreshSoon = nil }
     }
 
     @ViewBuilder private var content: some View {
@@ -449,7 +450,7 @@ struct NewForYouSidebarView: View {
                     }
                         // the opened row stays, highlighted, until another is opened
                         .listRowBackground(store.keptEntry?.id == item.id ? Color.dcAccent.opacity(0.14) : Color.clear)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 22))   // room for the scroll bar beside the count
+                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 22))   // room for the scroll bar beside the Mark read button
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             Button { markNow(item) } label: { Label(T("Mark read"), systemImage: "checkmark") }
                                 .tint(Color.dcAccent)
@@ -503,7 +504,7 @@ struct NewForYouMarkButton: View {
 
 /// New expanded under its pill on the home page, like the summary under "Show summary".
 /// Rows open the topic, DM or mention; coming back home, an opened row is gone. A mark
-/// (long-press or right-click) is sent at once. On iPad/Mac, "Show in sidebar" docks it.
+/// (the row's Mark read button, long-press or right-click) is sent at once. On iPad/Mac, "Show in sidebar" docks it.
 struct NewForYouInlinePanel: View {
     let store: NewForYouStore
     var onOpen: (NewForYouEntry) -> Void

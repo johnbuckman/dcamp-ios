@@ -62,11 +62,17 @@ final class NewForYouStore {
     /// Bumped by each mentions/DMs fetch and each count fetch: only the latest applies.
     private var extrasSeq = 0
     private var countSeq = 0
-    /// An in-place refresh is re-reading the loaded rows (Load more, and a second
-    /// refresh, wait for it).
+    /// An in-place refresh is re-reading the loaded rows. Load more is skipped meanwhile,
+    /// and so is a second refresh (home's count and its list ask together as home
+    /// reappears), unless it needs an answer fetched after a time this one started before
+    /// (`freshAfter`): then this one runs again when it ends (`refreshAgain`). It also runs
+    /// again, once, when marks finish sending during the read (its total may still count them).
     private var refreshing = false
-    /// New lists on screen (the home panel, the sidebar). Each re-reads itself as home
-    /// reappears, so while one shows, the count rides on that refresh.
+    private var refreshAgain = false
+    private var refreshStarted = Date.distantPast
+    /// New lists on screen (the home panel, the sidebar). While one shows, the count
+    /// re-reads it in place instead (the home panel's own refresh as it reappears shares
+    /// it): one `new_for_you`, `activity_feed` and `dm_conversations` fetch, not two of each.
     @ObservationIgnored private var listsShowing = 0
     /// When the list was last asked for (a load or an in-place refresh started).
     @ObservationIgnored private(set) var lastAsked = Date.distantPast
@@ -229,14 +235,15 @@ final class NewForYouStore {
         extrasError = failure
     }
 
-    /// The pill's count: a one-row page (more only to check rows hidden here). A failure
-    /// keeps the last count.
+    /// The pill's count: a one-row page (more only to check rows hidden here), or, while a
+    /// New list is on screen, that list's in-place refresh. A failure keeps the last count.
     /// Rows hidden here (opened, say) that the server's page should list but doesn't
     /// are dropped, so the server's lower total isn't reduced for them a second time.
     func refreshCount() async {
         // A New list on screen is re-read in place (which sets the count too) as home
         // reappears; fetching the count beside it would ask for everything twice.
-        if listsShowing > 0, loaded { return await refreshInPlace() }
+        // (Not while Load more runs: that refresh would be skipped, so count as usual.)
+        if listsShowing > 0, loaded, !loadingMore { return await refreshInPlace() }
         if await countOnce() == .crossedAMark { _ = await countOnce() }
     }
 
@@ -314,14 +321,30 @@ final class NewForYouStore {
         Task { try? await api.activityReadIDs(ids) }   // like the web bell: best effort
     }
 
-    /// Back on the page from a topic: re-read as many rows as are loaded (up to the
-    /// server's 200), so the list is current without losing the reader's place.
-    func refreshInPlace() async {
-        guard loaded, !loading, !loadingMore, !refreshing else { return }
+    /// Re-read as many rows as are loaded (up to the server's 200) without losing the
+    /// reader's place: back from a topic, the sidebar after navigating, the app coming to
+    /// the front, and the count while a list shows.
+    func refreshInPlace(freshAfter: Date? = nil) async {
+        guard loaded, !loading, !loadingMore else { return }
+        if refreshing {
+            if let t = freshAfter, refreshStarted < t { refreshAgain = true }
+            return
+        }
         refreshing = true
-        lastAsked = Date()
         defer { refreshing = false }
+        var mayRedo = true
+        repeat {
+            refreshAgain = false
+            refreshStarted = Date(); lastAsked = refreshStarted
+            // Marks crossing the read are asked about again once (marking rows one by one
+            // would otherwise restart it every time); after that the page applies.
+            if await refreshOnce(mayRedo: mayRedo) == .crossedAMark { mayRedo = false; refreshAgain = true }
+        } while refreshAgain && !Task.isCancelled && loaded && !loading
+    }
+
+    private func refreshOnce(mayRedo: Bool) async -> CountResult {
         await flush()
+        let stamp = markStamp
         // A Load more answering now would append after the old cursor: drop it.
         generation += 1
         let gen = generation
@@ -329,7 +352,9 @@ final class NewForYouStore {
         do {
             let page = try await api.newForYou(limit: min(max(Self.pageSize, rows.count), 200))
             await extras
-            guard gen == generation else { return }
+            guard gen == generation else { return .done }
+            // Marks finished sending meanwhile: this total may still count them. Ask again.
+            if stamp != markStamp, mayRedo { return .crossedAMark }
             apply(page)
             topicsError = nil
         } catch {
@@ -337,6 +362,7 @@ final class NewForYouStore {
             noteAuthLost(error)
             if gen == generation, !Task.isCancelled { topicsError = error.localizedDescription }   // keeps the rows, offers Retry
         }
+        return .done
     }
 
     /// The next page of topics, after the last row loaded. A row already shown is never
@@ -512,6 +538,13 @@ final class NewForYouStore {
         cursor = nil
         serverTotal = 0
         topicsError = nil
+    }
+
+    /// The avatar menu read the bell and DMs too: re-read New's mention, DM and reaction
+    /// rows (the count alone doesn't), then the count.
+    func afterMarkEverything() async {
+        await loadExtras()
+        await refreshCount()
     }
 
     /// The page went away (back to home, or into a topic): send held marks. The count is

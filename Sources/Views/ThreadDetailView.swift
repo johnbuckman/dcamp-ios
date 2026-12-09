@@ -313,8 +313,8 @@ struct ThreadDetailView: View {
             guard !Task.isCancelled else { return }
             switch entryPosition ?? .top {
             case .comment(let id):
-                // Always its start at the top, to read down from (centred, a long reply
-                // started above the screen).
+                // Always its start at the top, to read down from (centring it put a long
+                // reply's start above the screen).
                 pin = ScrollPin(id: "c-\(id)", anchor: .top)
             case .bottom:
                 pin = ScrollPin(id: "thread-bottom", anchor: .bottom)
