@@ -15,16 +15,17 @@ final class NotificationsStore {
     var unread = 0
     var feedLimit = 80
     var loadingFeed = false
-    /// A feed load has finished since launch. Until then the bell shows progress, never
-    /// "You're all caught up".
+    /// A feed load has succeeded since launch. Until then the bell shows progress or the
+    /// load error, never "You're all caught up".
     var loadedOnce = false
     /// Why the last feed load failed; nil once one loads. With nothing to show it replaces
     /// the list (never a false "You're all caught up"); over a list it's a "Couldn't refresh" row.
     var feedError: String?
     /// Mark all read failed (the rows stay unread); the view shows it and clears it.
     var actionError: String?
-    /// The server said the login expired; the view hands this to the session (sign-in screen).
-    var needsSignIn = false
+    /// Called when an answer says the login expired (MainView signs the member out). A
+    /// callback, not a flag the sheet watches: a row's mark can answer after the sheet closed.
+    var onAuthLost: (@MainActor () -> Void)?
     /// The newest freshly-arrived notification to toast (MainView observes it).
     var toast: Notif?
 
@@ -80,7 +81,7 @@ final class NotificationsStore {
             // Closing the sheet or a pull-to-refresh cancels the request; DcampAPI reports that
             // as a network error, so ask the task rather than the error.
             if Task.isCancelled { return }
-            if let e = error as? DcampAPI.APIError, e.isAuthLost { needsSignIn = true; return }
+            if let e = error as? DcampAPI.APIError, e.isAuthLost { onAuthLost?(); return }
             feedError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription
             return
         }
@@ -104,7 +105,7 @@ final class NotificationsStore {
         if !ids.isEmpty || boosts {
             // Failed: the row stays unread, here as on the server (quietly, like the web's bellRead).
             do { try await api.activityRead(ids: ids, boosts: boosts) } catch {
-                if let e = error as? DcampAPI.APIError, e.isAuthLost { needsSignIn = true }
+                if let e = error as? DcampAPI.APIError, e.isAuthLost { onAuthLost?() }
                 return
             }
         }
@@ -117,7 +118,7 @@ final class NotificationsStore {
     /// do the rows and the badge change; a failure is reported and leaves them unread.
     func markAllRead() async {
         do { try await api.activityRead() } catch {
-            if let e = error as? DcampAPI.APIError, e.isAuthLost { needsSignIn = true; return }
+            if let e = error as? DcampAPI.APIError, e.isAuthLost { onAuthLost?(); return }
             actionError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription
             return
         }

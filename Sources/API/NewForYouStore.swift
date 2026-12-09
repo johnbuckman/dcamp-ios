@@ -60,6 +60,8 @@ final class NewForYouStore {
     /// Bumped by each mentions/DMs fetch and each count fetch: only the latest applies.
     private var extrasSeq = 0
     private var countSeq = 0
+    /// An in-place refresh is re-reading the loaded rows (Load more waits for it).
+    private var refreshing = false
     /// Rows opened from the page (row id → the time the row showed). Opening one reads
     /// it, so it stays out of the list on the way back even if the server hasn't caught
     /// up yet, until something newer lands on it. A fresh first load forgets them.
@@ -117,7 +119,7 @@ final class NewForYouStore {
         return out
     }
 
-    /// Rows to show: all but held, in-flight and just-opened ones.
+    /// Rows to show: all but held, in-flight, just-opened and confirmed-read (`markedRead`) ones.
     var visibleEntries: [NewForYouEntry] { entries.filter { !isHidden($0) } }
 
     /// The topic rows that show.
@@ -182,23 +184,23 @@ final class NewForYouStore {
             do { return .success(try await api.dmConversations(offset: 0, limit: Self.dmLimit)) } catch { return .failure(error) }
         }()
         let (f, c) = await (feed, convos)
+        if case .failure(let e) = f { noteAuthLost(e) }
+        if case .failure(let e) = c { noteAuthLost(e) }
         // Leaving the page cancels the load: its failed fetches aren't errors.
-        guard seq == extrasSeq, stamp == markStamp, !Task.isCancelled else { return }
+        guard seq == extrasSeq, !Task.isCancelled else { return }
+        // Marks finished sending meanwhile: this answer may list them again, so ask again.
+        guard stamp == markStamp else { return await loadExtras() }
         var failure: String?
         switch f {
         case .success(let f):
             // A mention without ids can't be marked read: leave it to the bell.
             mentions = f.items.filter { $0.kind == "mention" && !$0.isRead && !($0.ids ?? "").isEmpty }
             reactions = f.items.first { $0.kind == "boostsum" && !$0.isRead }
-        case .failure(let e):
-            noteAuthLost(e)
-            failure = e.localizedDescription
+        case .failure(let e): failure = e.localizedDescription
         }
         switch c {
         case .success(let c): dms = c.conversations.filter { $0.unreadCount > 0 }
-        case .failure(let e):
-            noteAuthLost(e)
-            failure = failure ?? e.localizedDescription
+        case .failure(let e): failure = failure ?? e.localizedDescription
         }
         extrasError = failure
     }
@@ -208,6 +210,14 @@ final class NewForYouStore {
     /// Rows hidden here (opened, say) that the server's page should list but doesn't
     /// are dropped, so the server's lower total isn't reduced for them a second time.
     func refreshCount() async {
+        if await countOnce() == .crossedAMark { _ = await countOnce() }
+    }
+
+    private enum CountResult { case done, crossedAMark }
+
+    /// One count. `crossedAMark`: marks finished sending while it was asked for, so its
+    /// answer may still count them; it's dropped and asked again once.
+    private func countOnce() async -> CountResult {
         await loadExtras()
         countSeq += 1
         let seq = countSeq, stamp = markStamp, gen = generation
@@ -215,10 +225,11 @@ final class NewForYouStore {
         // Enough rows to see past the loaded ones (with room for newer topics above them).
         let limit = min(200, max(mentions.isEmpty ? 1 : 200, hiddenRows.isEmpty ? 1 : rows.count + 20))
         let page: NewForYouPage
-        do { page = try await api.newForYou(limit: limit) } catch { noteAuthLost(error); return }
+        do { page = try await api.newForYou(limit: limit) } catch { noteAuthLost(error); return .done }
         // A mark that finished meanwhile already took its rows off the total; this
         // answer may still count them.
-        guard seq == countSeq, stamp == markStamp else { return }
+        guard seq == countSeq else { return .done }
+        guard stamp == markStamp else { return .crossedAMark }
         if let total = page.totalTopics { serverTotal = total }
         if !mentions.isEmpty { countedTopicMids = Set(page.items.map(\.mid)) }
         if !hiddenRows.isEmpty, limit > 1, gen == generation {
@@ -230,6 +241,7 @@ final class NewForYouStore {
             let gone = Set(hiddenRows.filter { !listed.contains($0.mid) && reached($0) }.map(\.mid))
             rows.removeAll { gone.contains($0.mid) }
         }
+        return .done
     }
 
     /// First page (open, pull to refresh, Retry). Held marks go out first, so the
@@ -279,8 +291,12 @@ final class NewForYouStore {
     /// Back on the page from a topic: re-read as many rows as are loaded (up to the
     /// server's 200), so the list is current without losing the reader's place.
     func refreshInPlace() async {
-        guard loaded, !loading, !loadingMore else { return }
+        guard loaded, !loading, !loadingMore, !refreshing else { return }
+        refreshing = true
+        defer { refreshing = false }
         await flush()
+        // A Load more answering now would append after the old cursor: drop it.
+        generation += 1
         let gen = generation
         async let extras: Void = loadExtras()
         do {
@@ -299,7 +315,7 @@ final class NewForYouStore {
     /// The next page of topics, after the last row loaded. A row already shown is never
     /// repeated.
     func loadMore() async {
-        guard let cursor, !loadingMore, !loading else { return }
+        guard let cursor, !loadingMore, !loading, !refreshing else { return }
         let gen = generation
         loadingMore = true
         defer { loadingMore = false }
@@ -347,9 +363,15 @@ final class NewForYouStore {
     /// showed (see `readBounded`). Undo can't take them back after this; the rows stay
     /// hidden while they're sent. A part that fails shows its rows again (still unread
     /// on the server), sets `actionError` (unless the sign-in is gone), and the error
-    /// is returned.
+    /// is returned. The send runs in a task of its own: a cancelled caller (a pull-to-refresh
+    /// cut short by opening a row) must not cancel marks already taken off `held`.
     @discardableResult
     func flush() async -> String? {
+        guard !held.isEmpty else { return nil }
+        return await Task { await self.sendHeld() }.value
+    }
+
+    private func sendHeld() async -> String? {
         guard !held.isEmpty else { return nil }
         let batch = held
         let ids = Set(batch.map(\.id))
@@ -461,10 +483,11 @@ final class NewForYouStore {
         topicsError = nil
     }
 
-    /// The page went away (back to home, or into a topic): send held marks, then re-read the count.
+    /// The page went away (back to home, or into a topic): send held marks. The count is
+    /// re-read by the home page as it appears (one fetch, not two on Back); a count that
+    /// crosses these marks asks again.
     func leave() async {
         await flush()
-        await refreshCount()
     }
 
     // MARK: - Sending

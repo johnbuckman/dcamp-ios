@@ -16,7 +16,8 @@ import SwiftUI
 
 /// The bell and "Recent activity", like the web (dcamp.js fillBell / #/activity). Both read the
 /// recent-activity feed (same list + read state as the web). The bell shows only the UNREAD
-/// rows: "You're all caught up" when there are none, and "See all activity" at the bottom opens
+/// rows: "You're all caught up" when there are none (once a load has succeeded; a failed
+/// load shows its error instead), and "See all activity" at the bottom opens
 /// the full feed: unread first (dotted), then an "Earlier" separator and the read history.
 /// The home page's Recent activity button opens the full feed directly. Tapping a row marks it
 /// read and hands its route to `onOpen`.
@@ -29,7 +30,6 @@ struct NotificationsView: View {
     @Binding var showAll: Bool
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(SessionStore.self) private var session
 
     init(store: NotificationsStore, showAll: Binding<Bool>, onOpen: @escaping (String) -> Void) {
         self.store = store
@@ -139,11 +139,6 @@ struct NotificationsView: View {
             }
             .task { await store.loadFeed(limit: 80) }
             .errorAlert(T("Couldn't mark all read"), message: Bindable(store).actionError)
-            .onChange(of: store.needsSignIn) { _, lost in
-                guard lost else { return }
-                store.needsSignIn = false
-                Task { await session.authLost() }
-            }
         }
     }
 

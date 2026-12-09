@@ -68,7 +68,7 @@ final class ThreadPollTests: XCTestCase {
         XCTAssertEqual(u.comments?.map(\.id), Array(1...42))
     }
 
-    /// Nothing shown yet (the first load failed): the first and last few aren't the topic.
+    /// No replies shown, but the answer is collapsed: the first and last few aren't the topic: the first and last few aren't the topic.
     func testNothingShownAsksForAReload() {
         let u = ThreadPoll.merge(shown: [], collapsedTotal: nil,
                                  response: response(Array(1...5) + Array(36...40), collapsed: true, total: 40))
@@ -97,6 +97,7 @@ final class ThreadPollTests: XCTestCase {
         let shown = Array(1...4).map { c($0) } + [streaming]
         let u = ThreadPoll.merge(shown: shown, collapsedTotal: nil,
                                  response: response(Array(1...5), collapsed: false, total: 5))
+        XCTAssertNotNil(u.comments, "a streaming change is an update")
         XCTAssertEqual(u.comments?.last?.streaming, nil)
     }
 

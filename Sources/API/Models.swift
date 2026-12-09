@@ -1033,8 +1033,8 @@ struct NewForYouItem: Codable, Identifiable, Hashable {
 }
 
 /// One row of the New page: a topic (with any unread mentions of you in it), an unread
-/// mention outside New's topics (the Chat Room, or a forum New doesn't cover), or a
-/// DM conversation with unread messages.
+/// mention outside New's topics (the Chat Room, or a forum New doesn't cover), a DM
+/// conversation with unread messages, or the bell's reaction roundup.
 enum NewForYouEntry: Identifiable, Hashable {
     case topic(NewForYouItem, mentions: [ActivityItem])
     case mention(ActivityItem)

@@ -97,7 +97,6 @@ are in Claude's private memory / ask John — deliberately not in this repo.
    link dialog): `editor.html`'s `prefers-color-scheme: dark` block inverts the icons and paints the
    toolbar, dialog and popovers in the app's `dcPanel`/`dcLine` colours. Without it the dark-mode
    toolbar is a row of empty black boxes. A new toolbar button or popover needs a dark rule there too.
-   Fixture UI tests show a composer only with `DCAMP_BOOKMARKS_CANPOST=1`.
 3. **`setBadgeCount` pops the notification permission prompt** when status is undetermined —
    `NotificationsStore.updateBadge()` guards on `.authorized`.
 4. **SwiftUI `@State` seeded from a parameter only initializes once.** The detail view kept
@@ -165,7 +164,8 @@ are in Claude's private memory / ask John — deliberately not in this repo.
     `SwiftUIApplication`), and a window gesture recognizer didn't receive key presses. If
     something else moves the cursor mid-repeat (what an Apple fix would look like) it turns
     itself off for the session. After a macOS update, retest without the
-    `installArrowKeyRepeat()` call in AppDelegate.swift; if arrows repeat, delete the file and that call.
+    `installArrowKeyRepeat()` call in AppDelegate.swift; if arrows repeat, delete the file and that call,
+    but keep its `UserActivity.touch()` on key presses (keyboard scrolling releases a topic's held place).
 
 18. **Opening a topic part-way down must hold its place while photos load.** Inline photos
     start as a 150-pt placeholder (still true when the post records no size) and grow to as
@@ -173,8 +173,8 @@ are in Claude's private memory / ask John — deliberately not in this repo.
     reply (New, the bell, a bookmark) landed there and then drifted off it as each photo above
     arrived. Now `ThreadDetailView` stays hidden behind its spinner until it's at its starting
     place, then a `ScrollPin` puts that place back whenever the page's height changes, until the
-    member touches, scrolls or clicks (`UserActivity.last`), or 8 s pass (`ScrollPin.lifetime`).
-    Keyboard scrolling doesn't count as activity; the time limit covers it. `ZoomableTrixImage`
+    member touches, scrolls, clicks or presses a key (`UserActivity.last`; keys via the Mac
+    `sendEvent` hook in ArrowKeyRepeat.swift), or 8 s pass (`ScrollPin.lifetime`). `ZoomableTrixImage`
     reserves a photo's box from the size the post records (`<img width height>` or the Trix
     attachment JSON, `TrixParser.imageSize`) and fits the picture inside it, so a wrong recorded
     size letterboxes rather than stretches. Repro: `DCAMP_BOOKMARKS_TEST=populated
@@ -228,6 +228,7 @@ pass with the `SIMCTL_CHILD_` prefix:
 | `DCAMP_SHOT_SCREEN` = `board｜thread｜shortthread｜chat｜dms｜dm｜settings｜notifs｜ipadsummary` (`DCAMP_SHOT_THREAD=<id>` picks the thread, `DCAMP_SHOT_BOARD=<id>` the forum; Blog = 5, Docs = 6) | jump straight to a screen **and skip the push prompt** (`notifs` opens the bell sheet: unread rows only) |
 | `DCAMP_SHOT_QUERY=<q>` (+ `DCAMP_SHOT_MORE=1`) | with `DCAMP_SHOT_SCREEN=search`: pre-fill the search query (sim text input doesn't register); `_MORE` expands the "Show N more results…" tail after 3s |
 | `DCAMP_BOOKMARKS_TEST=populated` + `DCAMP_BOOKMARKS_SCREEN` = `home｜bookmarks｜thread｜reply｜big｜anchored-navigation｜dm｜dm-search｜search｜bell｜activity` | offline fixture (`BookmarkFixture.swift`, DEBUG only): signs in a test member and serves bookmarks, a thread, a 100-message DM (paged 40 at a time) and one DM search hit, with no server; `dm-search` opens that DM at message 5; `reply` opens topic 101 at reply 1036 (a link to a reply); `big` opens topic 102, 400 formatted replies with a photo in every 8th; `bell` opens the bell sheet (unread rows), `activity` the full Recent activity feed |
+| `DCAMP_BOOKMARKS_CANPOST=1` / `DCAMP_THREAD_RETRY_SECS=<s>` / `DCAMP_FLAG_REFETCH=1` (with the bookmark fixture) | the member can post, so topics and DMs show a composer (without it, fixture UI tests have none); the opening retry of a failed topic load waits `<s>` seconds instead of 3; repeat whole-topic reads mark their replies ` REFETCHED#<n>`. Topic modes: `thread-load-error` (first `message` fails), `thread-gone-then-ok` (first answers "not found": not retried by itself), `thread-reload-error`, `thread-auth-lost`, `thread-poll-auth-lost`, `thread-total-mismatch` (the short answer counts one reply too many) |
 | `DCAMP_SLOW_IMAGES=1` (with the bookmark fixture) | ten photos in replies 1026–1035 of topic 101 that arrive late (the first after 1 s, then every 0.4 s); even ids carry a Trix-style size, odd ids none. `=all` puts one in every reply of 101 (each 0.3 s late), for scroll checks. Topic 102 (`big`) always has its photos, 0.3 s each, with or without this flag. Each fetch is logged to stderr as `FIXTURE-IMAGE requested …` |
 | `DCAMP_NEW_TEST` = `populated｜empty｜error｜topics-error｜read-error｜late｜many` (with `DCAMP_BOOKMARKS_TEST=populated`; `DCAMP_BOOKMARKS_SCREEN=new` opens the New page) | offline `new_for_you` / `new_for_you_read` (`NewForYouFixture.swift`): 36 topics over two pages with a same-second tie at the page break, forward-only read positions, and opening a topic marks it read. `error` fails the list, bell and DM list, `topics-error` only the list, `read-error` fails marks, `late` lands a reply on topic 101 just before the first mark (it must stay unread), `many` makes 236 topics (a three-digit count). Only while it is set, it also serves `activity_feed`/`activity_read` (mentions in topic 100 and the Chat Room) and `dm_conversations`/`mark_read` (group DM 8 with 2 unread), with read state. Its bell has a reaction roundup too, cleared by `boosts=1` or a whole-bell read, but not by `mark_read` (so tests show the app clears it). Unit tests drive it through hooks: `newActivity()`, `addToBell`, `serveStale(mid:)`, and switches for the bell/DM list, marks and the sign-in failing |
 | `DCAMP_BOOKMARKS_TEST` = `activity｜activity-caught-up｜activity-error｜activity-flaky｜activity-then-fail｜activity-read-error｜activity-auth-lost` | the activity feed (bell / Recent activity) offline: `activity` = one unread mention + read history, `-caught-up` = read history only, `-error` = every load fails, `-flaky` = the first load fails then as `activity`, `-then-fail` = caught up then every load fails, `-read-error` = `activity_read` fails, `-auth-lost` = the load answers "Please log in…". Other modes fail `activity_feed` |
@@ -331,7 +332,8 @@ bot replies; coffee-cup app icon.
   `activity_read boosts=1`, which the Reactions page also sends when it opens). Back from a row re-reads the list in place
   with that row gone, so members work down it. Mentions are read with `activity_read ids=` —
   NEVER empty ids without `boosts=1`, which clears the whole bell; a DM by a one-message `dm_thread`.
-  Those two and `boosts=1` aren't bounded on the server, so before sending them the store re-reads
+  The DM read and `boosts=1` aren't bounded on the server (a DM reads through its newest message,
+  `boosts=1` clears every reaction), so before sending them the store re-reads
   the DM list and the bell and skips a DM or roundup that changed since its row showed (it comes
   back, unread, with the newer content). Marks the server confirmed stay hidden even if an
   answer fetched before them lists them again (`markedRead`). The server read
@@ -340,7 +342,8 @@ bot replies; coffee-cup app icon.
   when the page goes away (home or into a topic), before refresh / Mark all read, or on background. Undo: `UndoResponder`
   is an invisible first responder owning the store's `UndoManager` — iOS shake-to-undo needs a
   first responder, and on Mac nothing answers Edit ▸ Undo's `undo:` otherwise. The count is
-  fetched (`limit=1`, or up to 200 rows when there are mentions to fold) on home appear / refresh / leaving New, never on a timer (~1 s per call).
+  fetched (`limit=1`, or up to 200 rows when there are mentions to fold or hidden loaded rows to check) on home appear / refresh, never on a timer (~1 s per call); leaving New only sends its held marks
+  (Back would otherwise count twice), and a count that crosses a mark asks again.
   The avatar menu's Mark everything also marks New through a fresh `snapshot`.
 - **Share a link to a DM (v1.27)**: target `DcampShare` (`ShareExtension/`, iOS/iPad only —
   `platformFilter: iOS`, not in the Mac build) puts "dcamp" in Safari/Brave share sheets. It has

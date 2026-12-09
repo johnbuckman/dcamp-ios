@@ -45,7 +45,6 @@ enum TrixParser {
     /// changes, and parsing is regex work. Bounded, and dropped under memory pressure.
     /// The result must depend only on the HTML and the server (`parse` makes relative
     /// links absolute against `AppConfig.assetBase`): switching server calls `clearCache`.
-    /// NSCache is thread-safe, hence `nonisolated(unsafe)`.
     static func cachedParse(_ html: String) -> [TrixBlock] {
         let key = html as NSString
         if let hit = cache.object(forKey: key) { return hit.blocks }
@@ -55,6 +54,7 @@ enum TrixParser {
     }
     static func clearCache() { cache.removeAllObjects() }
     private final class Parsed { let blocks: [TrixBlock]; init(_ b: [TrixBlock]) { blocks = b } }
+    /// NSCache is thread-safe, hence `nonisolated(unsafe)`.
     nonisolated(unsafe) private static let cache: NSCache<NSString, Parsed> = {
         let c = NSCache<NSString, Parsed>()
         c.totalCostLimit = 8 << 20   // about 8 MB of source HTML

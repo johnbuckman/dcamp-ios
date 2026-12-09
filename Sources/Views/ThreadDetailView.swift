@@ -31,8 +31,7 @@ struct ThreadDetailView: View {
     @State private var positioned = false
     /// The place being held while the page settles (photos above it load and grow).
     /// Let go at the next height change after the member touches, scrolls or clicks
-    /// (`UserActivity`), or once `ScrollPin.lifetime` has passed. Keyboard scrolling isn't
-    /// counted as activity; the time limit covers it.
+    /// or presses a key (`UserActivity`), or once `ScrollPin.lifetime` has passed.
     @State private var pin: ScrollPin?
     /// The topic whose starting place has been set (only once it has loaded). Coming Back
     /// to this screen reruns its task: it then refreshes without hiding the page or moving it.
@@ -40,6 +39,7 @@ struct ThreadDetailView: View {
     /// "<topic>:<total>" the refresh last re-read the whole topic for (see `ThreadPoll.Update.needsReload`):
     /// once per total, so a count the server never matches can't bring back a full read every 3 s.
     @State private var reloadedFor: String?
+    @State private var reloadFailures = 0
     @State private var showAll = false          // "Load all messages" pressed for this thread
     @State private var collapsedTotal: Int?     // real comment count while the server sent a collapsed window
     @State private var collapsedHead = 10       // how many of `comments` are the head (the rest is the tail)
@@ -531,7 +531,8 @@ struct ThreadDetailView: View {
                 fail(isMuted ? T("Couldn’t unmute thread") : T("Couldn’t mute thread"), error)
                 // The server may have applied it anyway (an unclear reply, a timeout after the
                 // change): show its state rather than guess.
-                if (error as? DcampAPI.APIError)?.isAuthLost != true { await load() }
+                // Quietly: if it fails too, the mute's own alert stays the one shown.
+                if (error as? DcampAPI.APIError)?.isAuthLost != true { await load(quiet: true) }
             }
         }
     }
@@ -755,9 +756,11 @@ struct ThreadDetailView: View {
     /// Load (or reload) the topic. If nothing is shown yet, a failure shows an error with Try
     /// again in place of the topic. A failed reload (after pin, delete, edit, "Load all"…) keeps
     /// what's shown and says so in an alert. An expired login signs out; a cancelled request, or
-    /// one for a topic left meanwhile, stays silent. Returns whether it loaded.
+    /// one for a topic left meanwhile, stays silent. `quiet`: a failed reload says nothing
+    /// (the refresh's re-read, the check after a failed mute: their own error, if any, is
+    /// already shown). Returns whether it loaded.
     @discardableResult
-    private func load() async -> Bool {
+    private func load(quiet: Bool = false) async -> Bool {
         loadGen &+= 1
         let gen = loadGen
         loading = true; defer { if loadGen == gen { loading = false } }
@@ -796,7 +799,7 @@ struct ThreadDetailView: View {
             if let e = error as? DcampAPI.APIError, e.isAuthLost { await session.authLost(); return false }
             let text = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription
             if message == nil { loadError = text; loadErrorTransient = Self.isTransient(error) }
-            else if !startedEmpty { fail(T("Couldn’t refresh thread"), error) }
+            else if !startedEmpty, !quiet { fail(T("Couldn’t refresh thread"), error) }
             // (started with nothing shown and another load got there first: nothing to report)
             return false
         }
@@ -818,8 +821,9 @@ struct ThreadDetailView: View {
         }
     }
 
-    /// Worth retrying by itself: can't reach the server, or a server error. A topic the
-    /// server says is gone (`api`), a reply it can't read (`decode`) or a 4xx won't change.
+    /// Worth retrying by itself: can't reach the server, or a server error. An answer the
+    /// server refused (`api`: a missing or private topic, say), a reply it can't read
+    /// (`decode`) or a 4xx won't change by itself.
     static func isTransient(_ error: Error) -> Bool {
         guard let code = (error as? DcampAPI.APIError)?.code else { return true }
         if code == "api" || code == "decode" { return false }
@@ -885,8 +889,14 @@ struct ThreadDetailView: View {
         let u = ThreadPoll.merge(shown: comments, collapsedTotal: collapsedTotal, response: resp)
         let key = "\(requestedID):\(resp.total ?? -1)"
         if u.needsReload, reloadedFor != key {
-            reloadedFor = key
-            await load()       // the whole topic again, once (messageParams: c= / all=1)
+            // The whole topic again (messageParams: c= / all=1), quietly: a refresh never
+            // shows an alert. Once per total; a failed read is tried on the next two
+            // refreshes, then left until the total changes (it can be ~1 MB).
+            if await load(quiet: true) { reloadedFor = key; reloadFailures = 0 }
+            else {
+                reloadFailures += 1
+                if reloadFailures >= 3 { reloadedFor = key; reloadFailures = 0 }
+            }
             return
         }
         if let c = u.comments { comments = c }
@@ -912,7 +922,7 @@ enum ThreadPoll {
         /// Every reply is meant to be shown, but the short answer can't bring them all: the
         /// topic's total says some are missing between its first and last few (more arrived
         /// than its tail holds: the app slept, refreshes failed, a burst of replies), some
-        /// were deleted, or nothing is shown yet. Read the whole topic again, once.
+        /// were deleted, or no replies are shown though the answer is collapsed. Read the whole topic again, once.
         var needsReload = false
     }
 

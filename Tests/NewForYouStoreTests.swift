@@ -128,6 +128,7 @@ final class NewForYouStoreTests: XCTestCase {
         await s.load()
         let again = s.rows.first { $0.mid == 101 }
         XCTAssertEqual(again?.unreadCount, 1, "only the reply posted after the shown latest_at")
+        XCTAssertTrue(s.visibleRows.contains { $0.mid == 101 }, "a marked row with a newer reply shows again")
     }
 
     func testMarkAllIsBoundedBySnapshot() async {
@@ -141,6 +142,7 @@ final class NewForYouStoreTests: XCTestCase {
         XCTAssertEqual(sent?["through"], snap.map(String.init))
         await s.load()
         XCTAssertEqual(s.rows.map(\.mid), [101], "the reply after the snapshot survives")
+        XCTAssertEqual(s.visibleRows.map(\.mid), [101], "and shows, though Mark all read hid it")
     }
 
     func testMarkEverything() async throws {
@@ -411,7 +413,21 @@ final class NewForYouStoreTests: XCTestCase {
         XCTAssertEqual(s.count, 39)
     }
 
-    // MARK: Review fixes
+    // MARK: Bounded marks, stale answers, partial failures
+
+    /// Load more while the list is being re-read in place would append after the old cursor
+    /// (skipping or repeating rows): it waits for the refresh instead.
+    func testLoadMoreWaitsForAnInPlaceRefresh() async throws {
+        let (s, _) = store(latency: .milliseconds(200))
+        await s.load()
+        let before = s.rows.map(\.mid)
+        XCTAssertTrue(s.canLoadMore)
+        async let refresh: Void = s.refreshInPlace()
+        try await Task.sleep(for: .milliseconds(50))
+        await s.loadMore()
+        await refresh
+        XCTAssertEqual(s.rows.map(\.mid), before, "no page appended over the refresh")
+    }
 
     func testEmptyMentionIDsSendNothing() async throws {
         let (_, server) = store()

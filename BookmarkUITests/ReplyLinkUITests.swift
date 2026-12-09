@@ -86,8 +86,9 @@ extension ReplyLinkUITests {
 }
 
 extension ReplyLinkUITests {
-    /// The refresh never asks for the whole topic again (`c=` / `all=1`): with
-    /// `DCAMP_FLAG_REFETCH` the fixture marks the replies of a repeat full read.
+    /// While nothing is missing, the refresh doesn't ask for the whole topic again (`c=` /
+    /// `all=1`): with `DCAMP_FLAG_REFETCH` the fixture marks the replies of a repeat full read.
+    /// (`testAMissingReplyRereadsTheTopicOncePerTotal` is the positive control.)
     func testRefreshNeverReReadsTheWholeTopic() {
         let app = XCUIApplication()
         app.launchEnvironment["DCAMP_BOOKMARKS_TEST"] = "populated"
@@ -99,5 +100,21 @@ extension ReplyLinkUITests {
         sleep(7)                                   // two refreshes
         let refetched = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "REFETCHED")).firstMatch
         XCTAssertFalse(refetched.exists, "a refresh read the whole topic again")
+    }
+
+    /// When the short answer's total says a reply is missing, the refresh re-reads the whole
+    /// topic, but only once for that total: a count the server never matches must not bring a
+    /// full read (up to ~1 MB) every 3 seconds.
+    func testAMissingReplyRereadsTheTopicOncePerTotal() {
+        let app = XCUIApplication()
+        app.launchEnvironment["DCAMP_BOOKMARKS_TEST"] = "thread-total-mismatch"
+        app.launchEnvironment["DCAMP_BOOKMARKS_SCREEN"] = "anchored-navigation"   // the whole topic (c=12)
+        app.launchEnvironment["DCAMP_FLAG_REFETCH"] = "1"
+        app.launch()
+        let second = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "REFETCHED#2")).firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 12), "the refresh re-read the topic")
+        sleep(10)                                  // three more refreshes, same total
+        // Still the second read: any later one would have replaced the marker (#3, #4…).
+        XCTAssertTrue(second.exists, "re-read again for the same total")
     }
 }

@@ -95,11 +95,14 @@ struct MainView: View {
         // Sheets that pushed screens ask for via `rootSheet` (Mac only; see RootSheet.swift).
         .sheet(item: rootPresenter.binding(fullScreen: false), onDismiss: { rootPresenter.didDismiss() }) { $0.content }
         .fullScreenCover(item: rootPresenter.binding(fullScreen: true), onDismiss: { rootPresenter.didDismiss() }) { $0.content }
-        .task {
-            // A New answer that says the sign-in is gone signs out, as other screens do.
-            newStore.onAuthLost = { [session] in Task { await session.authLost() } }
-            await startLive()
+        .onAppear {
+            // A New or bell answer that says the sign-in is gone signs out, as other screens
+            // do. Set on appear, before the home screen's first count can answer.
+            let signOut: @MainActor () -> Void = { [session] in Task { await session.authLost() } }
+            newStore.onAuthLost = signOut
+            notifStore.onAuthLost = signOut
         }
+        .task { await startLive() }
         .onChange(of: router.threadID) { _, id in if let id { path.append(.thread(id)); router.threadID = nil } }
         .onChange(of: router.dmID) { _, id in if let id { path.append(.dm(id)); router.dmID = nil } }
         .onChange(of: router.commentTarget) { _, t in

@@ -110,8 +110,9 @@ enum Inline {
 
     /// Text on a highlight: the composer's highlight colours are all pale, so the theme's
     /// light text was unreadable on them in dark mode. Like the web (dcamp.css: in dark mode
-    /// `[style*="background-color"]{color:#1a1a1a}`), a highlight without its own text colour
-    /// is drawn in near-black. Same as the light theme's text, so light mode doesn't change.
+    /// `[style*="background-color"]{color:#1a1a1a}`), a highlight with an explicit background
+    /// colour and no text colour of its own is drawn in near-black. A bare `<mark>` keeps the
+    /// theme colour. Close to the light theme's text, so light mode barely changes.
     static let highlightInk = Color(.sRGB, red: 0x1a / 255.0, green: 0x1a / 255.0, blue: 0x1a / 255.0, opacity: 1)
     static func inked(_ c: (fg: Color?, bg: Color?)) -> (fg: Color?, bg: Color?) {
         (fg: c.fg ?? (c.bg != nil ? highlightInk : nil), bg: c.bg)

@@ -221,7 +221,7 @@ struct InlineComposer: View {
     /// then scrolls internally (#9). The toolbar's buttons grow with the text size (about
     /// 55pt at the default size, far taller at the accessibility sizes); the old fixed 44pt
     /// allowance let the toolbar cover the text area. At the default size an empty composer
-    /// is still about 120pt; with more text it runs about 11pt taller than before.
+    /// is still about 120pt; with more text it runs about 11pt taller than with the old 44pt allowance.
     private var composerHeight: CGFloat {
         min(max(model.contentHeight + model.toolbarHeight, 120), model.toolbarHeight + 236)
     }
@@ -516,7 +516,8 @@ struct ComposerWebView: UIViewRepresentable {
             case "change":
                 model.html = body["html"] as? String ?? ""
                 model.contentLength = body["length"] as? Int ?? 0
-                // Numbers, not Ints: WebKit bridges a fractional height as a Double. Write only
+                // Read as numbers, not Ints, so a non-integer height would still parse (editor.html
+                // rounds both up today). Write only
                 // on a change: our own frame change fires a JS resize that re-reports the same
                 // heights, which would otherwise churn the layout.
                 if let h = (body["height"] as? NSNumber)?.doubleValue, h > 0, CGFloat(h) != model.contentHeight { model.contentHeight = CGFloat(h) }

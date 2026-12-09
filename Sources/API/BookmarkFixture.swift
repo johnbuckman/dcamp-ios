@@ -122,7 +122,8 @@ actor BookmarkFixtureServer {
             // formatted paragraphs, a photo in every 8th, for checking scroll cost.
             let count = mid == 101 ? 60 : mid == 102 ? 400 : 40
             if params["c"] != nil || params["all"] == "1" { fullReads[mid, default: 0] += 1 }
-            let refetched = BookmarkFixture.flagRefetch && fullReads[mid, default: 0] > 1 ? " REFETCHED" : ""
+            // " REFETCHED#<n>": the n-th full read of this topic (n > 1).
+            let refetched = BookmarkFixture.flagRefetch && fullReads[mid, default: 0] > 1 ? " REFETCHED#\(fullReads[mid, default: 0])" : ""
             let offset = mid == 101 ? 1000 : mid == 102 ? 2000 : 0
             // DCAMP_SLOW_IMAGES: photos in the replies just above 101's first unread (1036)
             // that arrive late and grow from the placeholder, as they do on a real network.
@@ -156,7 +157,10 @@ actor BookmarkFixtureServer {
                 message: MessageDetail(id: mid, projectId: 1, subject: "Bookmark test thread", createdAt: 1_789_000_000,
                                        commentCount: count, body: "<p>A post for testing the bookmark menu.</p>", author: BookmarkFixture.author),
                 comments: collapsed ? Array(comments.prefix(5)) + Array(comments.suffix(5)) : comments,
-                collapsed: collapsed ? 1 : 0, total: count, head: 5, tail: 5)
+                // thread-total-mismatch: the short answer counts one reply more than the topic
+                // has, so a whole-topic view always looks like it's missing one.
+                collapsed: collapsed ? 1 : 0,
+                total: collapsed && BookmarkFixture.mode == "thread-total-mismatch" ? count + 1 : count, head: 5, tail: 5)
             resp.following = FlexFlag(following[mid] ?? true)
             resp.muted = FlexFlag(muted[mid] ?? false)
             return try encoder.encode(resp)
@@ -228,6 +232,9 @@ actor BookmarkFixtureServer {
             // the load answers "Please log in…" (the login expired).
             // Some numbers come as strings, an id comes as a number, and one row isn't an
             // object, as a lenient decode must allow.
+            // New's count asks for the feed too (limit 200, from home): these modes test the
+            // bell, so New gets an empty feed and doesn't use up the bell's calls.
+            if params["limit"] == String(NewForYouStore.feedLimit) { return Data(#"{"ok":true,"unread":0,"items":[]}"#.utf8) }
             feedCalls += 1
             let mode = BookmarkFixture.mode
             if mode == "activity-auth-lost" { throw DcampAPI.APIError(message: "Please log in to continue.", code: nil) }

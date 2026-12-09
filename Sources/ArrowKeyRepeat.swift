@@ -61,7 +61,13 @@ extension UIApplication {
 
     @objc dynamic func dcArrowRepeat_sendEvent(_ event: UIEvent) {
         if let presses = event as? UIPressesEvent {
-            MainActor.assumeIsolated { ArrowKeyRepeater.shared.observe(presses.allPresses) }
+            MainActor.assumeIsolated {
+                ArrowKeyRepeater.shared.observe(presses.allPresses)
+                // A key press is the member using the app, like a tap: keyboard scrolling
+                // (Page Down, space, arrows) lets go of a topic's held place, and pollers
+                // keep their pace. (If this file goes, move this line to a sendEvent hook.)
+                if presses.allPresses.contains(where: { $0.phase == .began }) { UserActivity.touch() }
+            }
         }
         dcArrowRepeat_sendEvent(event)   // the original sendEvent (implementations are swapped)
     }

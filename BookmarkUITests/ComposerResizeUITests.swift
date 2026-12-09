@@ -24,6 +24,7 @@ final class ComposerResizeUITests: XCTestCase {
         XCTAssertTrue(subject.waitForExistence(timeout: 10))
         sleep(2)                                    // the editor loads and restores the draft
         XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 5), "the topic has a composer to resize")
+        XCTAssertFalse(app.webViews.firstMatch.isHittable, "the composer starts below the screen")
         XCTAssertTrue(subject.isHittable, "opens at the top")
 
         XCUIDevice.shared.orientation = .landscapeLeft
