@@ -22,7 +22,7 @@ final class NewForYouStoreTests: XCTestCase {
         XCTAssertNil(s.loadError)
         XCTAssertEqual(s.rows.count, NewForYouStore.pageSize)
         XCTAssertEqual(s.rows.first?.mid, 101, "newest unread first")
-        XCTAssertEqual(s.count, 39)
+        XCTAssertEqual(s.count, 36)
         XCTAssertNotNil(s.snapshot)
         XCTAssertTrue(s.canLoadMore)
     }
@@ -42,7 +42,7 @@ final class NewForYouStoreTests: XCTestCase {
     func testCountFromAOneRowPage() async {
         let (s, _) = store()
         await s.refreshCount()
-        XCTAssertEqual(s.count, 39)
+        XCTAssertEqual(s.count, 36)
         XCTAssertTrue(s.rows.isEmpty, "the count call doesn't fill the list")
     }
 
@@ -59,7 +59,7 @@ final class NewForYouStoreTests: XCTestCase {
         await s.refreshCount()
         FixtureProtocol.server = NewForYouFixtureServer(mode: "error", latency: .zero)
         await s.refreshCount()
-        XCTAssertEqual(s.count, 39)
+        XCTAssertEqual(s.count, 36)
     }
 
     func testEmpty() async {
@@ -80,7 +80,7 @@ final class NewForYouStoreTests: XCTestCase {
         s.mark(first)
         s.mark(second)
         XCTAssertFalse(s.visibleRows.contains(first))
-        XCTAssertEqual(s.count, 37)
+        XCTAssertEqual(s.count, 34)
         XCTAssertEqual(s.undoManager.undoActionName, "Mark Read")
 
         s.undoManager.undo()
@@ -88,7 +88,7 @@ final class NewForYouStoreTests: XCTestCase {
         XCTAssertFalse(s.visibleRows.contains(first))
         s.undoManager.undo()
         XCTAssertEqual(s.visibleRows.first, first, "back in its place")
-        XCTAssertEqual(s.count, 39)
+        XCTAssertEqual(s.count, 36)
         await s.leave()
         let sent = await server.lastRead
         XCTAssertNil(sent, "undone marks never reach the server")
@@ -103,7 +103,7 @@ final class NewForYouStoreTests: XCTestCase {
         let sent = await server.lastRead
         XCTAssertEqual(sent?["items"], picked.map { "\($0.mid):\($0.latestAt)" }.joined(separator: ","))
         XCTAssertFalse(s.undoManager.canUndo)
-        XCTAssertEqual(s.count, 36)
+        XCTAssertEqual(s.count, 33)
         await s.load()
         XCTAssertFalse(s.rows.contains { r in picked.contains { $0.mid == r.mid } }, "gone on the server")
     }
@@ -149,7 +149,7 @@ final class NewForYouStoreTests: XCTestCase {
         let (s, server) = store()
         await s.refreshCount()
         try await s.markEverything()
-        XCTAssertEqual(s.count, 2, "the chat mention and the DM wait for the menu's mark_read")
+        XCTAssertEqual(s.count, 0, "mentions and DMs aren't in the count")
         _ = try await server.data("mark_read", ["scope": "all"])
         await s.refreshCount()
         XCTAssertEqual(s.count, 0)
@@ -164,7 +164,7 @@ final class NewForYouStoreTests: XCTestCase {
             try await s.markEverything()
             XCTFail("the avatar menu must be able to report the New step failing")
         } catch {}
-        XCTAssertEqual(s.count, 39)
+        XCTAssertEqual(s.count, 36)
     }
 
     // MARK: Audit fixes
@@ -177,11 +177,11 @@ final class NewForYouStoreTests: XCTestCase {
         let sending = Task { await s.flush() }
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertFalse(s.visibleRows.contains(row), "no flash back while it's being sent")
-        XCTAssertEqual(s.count, 38)
+        XCTAssertEqual(s.count, 35)
         s.mark(row)                                   // a second swipe can't double-count it
         await sending.value
         XCTAssertFalse(s.visibleRows.contains(row))
-        XCTAssertEqual(s.count, 38)
+        XCTAssertEqual(s.count, 35)
     }
 
     func testNotCaughtUpWhileAPageIsLeft() async {
@@ -227,16 +227,16 @@ final class NewForYouStoreTests: XCTestCase {
         let row = s.rows[0]
         s.noteOpened(.topic(row, mentions: []))
         XCTAssertFalse(s.visibleRows.contains(row))
-        XCTAssertEqual(s.count, 38)
+        XCTAssertEqual(s.count, 35)
         // Back before the server has caught up: still hidden, still counted out once.
         await s.refreshInPlace()
         XCTAssertFalse(s.visibleRows.contains(row))
-        XCTAssertEqual(s.count, 38)
+        XCTAssertEqual(s.count, 35)
         // The server has marked it read.
         await server.opened(row.mid)
         await s.refreshInPlace()
         XCTAssertFalse(s.rows.contains { $0.mid == row.mid })
-        XCTAssertEqual(s.count, 38)
+        XCTAssertEqual(s.count, 35)
         XCTAssertEqual(s.visibleRows.count, 30, "re-read: the next topic moves up into the 30")
     }
 
@@ -248,10 +248,10 @@ final class NewForYouStoreTests: XCTestCase {
         let row = s.rows[0]
         s.noteOpened(.topic(row, mentions: []))
         await s.refreshCount()   // the server hasn't caught up yet
-        XCTAssertEqual(s.count, 38)
+        XCTAssertEqual(s.count, 35)
         await server.opened(row.mid)
         await s.refreshCount()
-        XCTAssertEqual(s.count, 38, "the server's total already leaves it out")
+        XCTAssertEqual(s.count, 35, "the server's total already leaves it out")
         XCTAssertFalse(s.rows.contains { $0.mid == row.mid })
     }
 
@@ -289,7 +289,7 @@ final class NewForYouStoreTests: XCTestCase {
         await s.load()
         guard let r = s.visibleEntries.first(where: { $0.id == "r" }) else { return XCTFail("no reactions row") }
         s.mark(r)
-        XCTAssertEqual(s.count, 38)
+        XCTAssertEqual(s.count, 36)
         await s.flush()
         let cleared = await server.reactionsCleared
         XCTAssertEqual(cleared, 1)
@@ -297,7 +297,7 @@ final class NewForYouStoreTests: XCTestCase {
         XCTAssertNil(lastIDs, "no plain activity_read: that would clear the whole bell")
         XCTAssertNil(s.reactions)
         await s.refreshCount()
-        XCTAssertEqual(s.count, 38, "stays read on the server")
+        XCTAssertEqual(s.count, 36, "stays read on the server")
         XCTAssertEqual(s.mentions.map(\.ids), ["9002", "9001"], "the mentions are still unread")
     }
 
@@ -329,13 +329,20 @@ final class NewForYouStoreTests: XCTestCase {
         XCTAssertFalse(s.visibleEntries.contains { $0.id == "m9001" }, "not a second row")
         XCTAssertFalse(s.visibleEntries.contains { $0.id == "m9003" || $0.id == "m9004" },
                        "a reply and a read mention are left out")
-        XCTAssertEqual(s.count, 39, "36 topics + the chat mention + the DM + reactions")
+        XCTAssertEqual(s.count, 36, "topics only: mentions, the DM and reactions are rows, not counted (as on the web)")
     }
 
-    func testPillCountFoldsMentionsBeforeThePageLoads() async {
-        let (s, _) = store()
+    /// The pill counts topics, as on the web: one one-row page, no bell or DM list.
+    func testPillCountIsOneOneRowPage() async {
+        let (s, server) = store()
         await s.refreshCount()
-        XCTAssertEqual(s.count, 39, "topic 100's mention isn't counted twice")
+        XCTAssertEqual(s.count, 36, "the pill counts topics only")
+        let asked = await server.requests
+        XCTAssertEqual(asked["new_for_you"], 1)
+        XCTAssertNil(asked["activity_feed"], "no bell fetch for the count")
+        XCTAssertNil(asked["dm_conversations"], "no DM list for the count")
+        let limit = await server.lastListLimit
+        XCTAssertEqual(limit, 1)
     }
 
     func testMarkingAMentionAndADMSendsThemAndUndoSendsNothing() async {
@@ -345,7 +352,7 @@ final class NewForYouStoreTests: XCTestCase {
         let dm = s.visibleEntries.first { $0.id == "d8" }!
         s.mark(chat)
         s.mark(dm)
-        XCTAssertEqual(s.count, 37)
+        XCTAssertEqual(s.count, 36)
         s.undoManager.undo()                          // the DM comes back, unsent
         XCTAssertTrue(s.visibleEntries.contains { $0.id == "d8" })
         await s.flush()
@@ -354,7 +361,7 @@ final class NewForYouStoreTests: XCTestCase {
         await s.refreshInPlace()
         XCTAssertFalse(s.visibleEntries.contains { $0.id == "m9002" })
         XCTAssertTrue(s.visibleEntries.contains { $0.id == "d8" }, "undone, so still unread")
-        XCTAssertEqual(s.count, 38)
+        XCTAssertEqual(s.count, 36)
     }
 
     func testMarkingATopicClearsItsMentionToo() async {
@@ -365,7 +372,7 @@ final class NewForYouStoreTests: XCTestCase {
         let sent = await server.lastActivityRead
         XCTAssertEqual(sent, "9001")
         await s.refreshCount()
-        XCTAssertEqual(s.count, 38)
+        XCTAssertEqual(s.count, 35)
     }
 
     func testOpeningADMHidesItOnTheWayBack() async {
@@ -373,11 +380,11 @@ final class NewForYouStoreTests: XCTestCase {
         await s.load()
         let dm = s.visibleEntries.first { $0.id == "d8" }!
         s.noteOpened(dm)
-        XCTAssertEqual(s.count, 38)
+        XCTAssertEqual(s.count, 36)
         await server.dmOpened(8)                      // the DM screen read it
         await s.refreshInPlace()
         XCTAssertFalse(s.visibleEntries.contains { $0.id == "d8" })
-        XCTAssertEqual(s.count, 38)
+        XCTAssertEqual(s.count, 36)
     }
 
     func testMarkAllClearsMentionsAndDMs() async {
@@ -398,7 +405,7 @@ final class NewForYouStoreTests: XCTestCase {
         await s.load()
         XCTAssertTrue(s.canLoadMore)
         XCTAssertFalse(s.visibleEntries.contains { $0.id == "m9005" }, "older than page 1's last topic: waits")
-        XCTAssertEqual(s.count, 40, "but it's counted")
+        XCTAssertEqual(s.count, 36, "the pill counts topics only")
         await s.loadMore()
         XCTAssertEqual(s.visibleEntries.last?.id, "m9005", "after the last topic, in time order")
     }
@@ -410,10 +417,31 @@ final class NewForYouStoreTests: XCTestCase {
                                             read: 0, more: 0, ids: nil, actor: nil))
         await s.load()
         XCTAssertEqual(s.mentions.map(\.ids), ["9002", "9001"], "it couldn't be marked read from here")
-        XCTAssertEqual(s.count, 39)
+        XCTAssertEqual(s.count, 36)
     }
 
     // MARK: Bounded marks, stale answers, partial failures
+
+    /// Home reappearing re-reads the count while the New list on it re-reads itself: with
+    /// a list showing, that's one fetch of each, not two.
+    func testACountWhileAListShowsRidesOnTheListRefresh() async {
+        let (s, server) = store(latency: .milliseconds(100))
+        await s.load()
+        s.listAppeared()
+        let before = await server.requests
+        async let list: Void = s.refreshInPlace()
+        async let count: Void = s.refreshCount()
+        _ = await (list, count)
+        let after = await server.requests
+        for action in ["new_for_you", "activity_feed", "dm_conversations"] {
+            XCTAssertEqual(after[action, default: 0] - before[action, default: 0], 1, "\(action) fetched once")
+        }
+        XCTAssertEqual(s.count, 36, "the list's refresh set the count")
+        s.listDisappeared()
+        await s.refreshCount()
+        let later = await server.requests
+        XCTAssertEqual(later["new_for_you", default: 0] - after["new_for_you", default: 0], 1, "with no list showing, the count fetches")
+    }
 
     /// Load more while the list is being re-read in place would append after the old cursor
     /// (skipping or repeating rows): it waits for the refresh instead.
@@ -504,9 +532,9 @@ final class NewForYouStoreTests: XCTestCase {
         await s.refreshInPlace()
         XCTAssertTrue(s.rows.contains { $0.mid == 300 }, "the stale answer lists it")
         XCTAssertFalse(s.visibleRows.contains { $0.mid == 300 })
-        XCTAssertEqual(s.count, 38)
+        XCTAssertEqual(s.count, 35)
         await s.refreshCount()
-        XCTAssertEqual(s.count, 38)
+        XCTAssertEqual(s.count, 35)
     }
 
     /// The count's page doesn't reach every loaded row: one past it is unknown, not gone.
@@ -521,7 +549,7 @@ final class NewForYouStoreTests: XCTestCase {
         XCTAssertTrue(s.rows.contains(far), "held, not dropped")
         s.undoManager.undo()
         XCTAssertTrue(s.visibleRows.contains(far), "undo brings it back")
-        XCTAssertEqual(s.count, 239)
+        XCTAssertEqual(s.count, 236)
     }
 
     func testATopicsOnlyCountAsksForOneRow() async {

@@ -42,15 +42,6 @@ final class BellActivityUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Earlier")).firstMatch.exists)
     }
 
-    func testRecentActivityOpensTheFullFeed() {
-        let app = launch("activity-caught-up", screen: "home")
-        let button = app.buttons["recent-activity"]
-        XCTAssertTrue(button.waitForExistence(timeout: 10))
-        button.tap()
-        XCTAssertTrue(row(app, "Read fixture reply").waitForExistence(timeout: 10))
-        XCTAssertFalse(app.staticTexts["You’re all caught up"].exists)
-    }
-
     func testFailedFeedIsNotShownAsCaughtUp() {
         let app = launch("activity-error")
         XCTAssertTrue(app.staticTexts["Couldn't load recent activity"].waitForExistence(timeout: 10))
@@ -59,16 +50,17 @@ final class BellActivityUITests: XCTestCase {
     }
 
     /// Done, then the bell again: the bell is back to unread rows (MainView resets showAll
-    /// when the sheet closes), not stuck on the full feed Recent activity opened.
-    func testBellReopensOnUnreadAfterRecentActivity() {
+    /// when the sheet closes), not stuck on the full feed See all activity opened.
+    func testBellReopensOnUnreadAfterSeeAllActivity() {
         let app = launch("activity-caught-up", screen: "home")
-        let recent = app.buttons["recent-activity"]
-        XCTAssertTrue(recent.waitForExistence(timeout: 10))
-        recent.tap()
+        let bell = app.buttons["open-notifications"]
+        XCTAssertTrue(bell.waitForExistence(timeout: 10))
+        bell.tap()
+        let seeAll = app.buttons["see-all-activity"]
+        XCTAssertTrue(seeAll.waitForExistence(timeout: 10))
+        seeAll.tap()
         XCTAssertTrue(row(app, "Read fixture reply").waitForExistence(timeout: 10))
         app.buttons["Done"].tap()
-        let bell = app.buttons["open-notifications"]
-        XCTAssertTrue(bell.waitForExistence(timeout: 5))
         XCTAssertTrue(waitUntil { bell.isHittable }, "the sheet closed")
         bell.tap()
         XCTAssertTrue(app.staticTexts["You’re all caught up"].waitForExistence(timeout: 10))

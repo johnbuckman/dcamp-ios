@@ -40,7 +40,7 @@ struct MainView: View {
                 Group {
                     if summaryPin.bookmarks { BookmarkSidebarView(onOpen: openBookmark) }
                     else if summaryPin.newForYou {
-                        NewForYouSidebarView(store: newStore, pathDepth: path.count) { openNewEntry($0, fromSidebar: true) }
+                        NewForYouSidebarView(store: newStore, route: path) { openNewEntry($0, fromSidebar: true) }
                     }
                     else { SummarySidebarView() }
                 }.frame(width: 340)

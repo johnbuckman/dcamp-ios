@@ -347,12 +347,14 @@ struct NewForYouRow: View {
 /// there's no page to leave, so nothing is held for undo here.
 struct NewForYouSidebarView: View {
     let store: NewForYouStore
-    /// How deep the main stack is: going back (a topic closed) re-reads the list.
-    let pathDepth: Int
+    /// The main stack's screens: any navigation re-reads the list (as the web's docked
+    /// New does), a moment later so the server has recorded the visit.
+    let route: [Dest]
     var onOpen: (NewForYouEntry) -> Void
 
     @Environment(SummaryPin.self) private var pin
     @Environment(\.scenePhase) private var scenePhase
+    @State private var refreshSoon: Task<Void, Never>?
 
     private var rows: [NewForYouEntry] { store.sidebarEntries }
 
@@ -360,6 +362,8 @@ struct NewForYouSidebarView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text(T("New")).font(.headline).foregroundStyle(Color.dcInk)
+                    // on the title, not the panel: a container's identifier replaces its rows'
+                    .accessibilityIdentifier("new-sidebar")
                 if store.count > 0 { UnreadPip(count: store.count, color: .red, fontSize: 12) }
                 Spacer()
                 if (!rows.isEmpty || store.canLoadMore) && store.snapshot != nil {
@@ -393,14 +397,21 @@ struct NewForYouSidebarView: View {
         }
         .background(Color.dcPanel)
         .task { if store.loaded { await store.refreshInPlace() } else { await store.load() } }
-        .onChange(of: pathDepth) { old, new in
-            if new < old { Task { await store.refreshInPlace() } }   // back from a topic
+        .onChange(of: route) { _, _ in
+            refreshSoon?.cancel()
+            let changed = Date()
+            refreshSoon = Task {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)   // after the view's visit lands
+                // Back to home re-reads it as home appears: once is enough.
+                guard !Task.isCancelled, store.lastAsked < changed else { return }
+                await store.refreshInPlace()
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await store.refreshInPlace() } }
         }
-        .onDisappear { store.clearKept() }
-        .accessibilityIdentifier("new-sidebar")
+        .onAppear { store.listAppeared() }
+        .onDisappear { store.clearKept(); store.listDisappeared() }
     }
 
     @ViewBuilder private var content: some View {
@@ -430,12 +441,15 @@ struct NewForYouSidebarView: View {
                     .listRowBackground(Color.clear)
                 }
                 ForEach(rows) { item in
-                    Button { store.keep(item); onOpen(item) } label: { NewForYouRow(entry: item) }
-                        .buttonStyle(.plain)
+                    HStack(spacing: 6) {
+                        Button { store.keep(item); onOpen(item) } label: { NewForYouRow(entry: item) }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("sidebar-" + NewForYouRow.testID(item))
+                        NewForYouMarkButton(item: item) { markNow(item) }
+                    }
                         // the opened row stays, highlighted, until another is opened
                         .listRowBackground(store.keptEntry?.id == item.id ? Color.dcAccent.opacity(0.14) : Color.clear)
                         .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 22))   // room for the scroll bar beside the count
-                        .accessibilityIdentifier("sidebar-" + NewForYouRow.testID(item))
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             Button { markNow(item) } label: { Label(T("Mark read"), systemImage: "checkmark") }
                                 .tint(Color.dcAccent)
@@ -466,6 +480,27 @@ struct NewForYouSidebarView: View {
     }
 }
 
+/// A row's Mark read, always in view (as on the web): a long-press or right-click
+/// menu is easy to miss, on the Mac above all.
+struct NewForYouMarkButton: View {
+    let item: NewForYouEntry
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "checkmark").dcFont(size: 12, weight: .semibold).foregroundStyle(Color.dcMuted)
+                .accessibilityHidden(true)   // the symbol reads as "Selected"
+                .frame(width: 30, height: 30)
+                .overlay(Circle().stroke(Color.dcLineStrong, lineWidth: 1))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(T("Mark read"))
+        .accessibilityLabel(T("Mark read"))
+        .accessibilityIdentifier("mark-" + NewForYouRow.testID(item))
+    }
+}
+
 /// New expanded under its pill on the home page, like the summary under "Show summary".
 /// Rows open the topic, DM or mention; coming back home, an opened row is gone. A mark
 /// (long-press or right-click) is sent at once. On iPad/Mac, "Show in sidebar" docks it.
@@ -483,6 +518,8 @@ struct NewForYouInlinePanel: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 Text(T("New")).dcFont(size: 13, weight: .semibold).foregroundStyle(Color.dcMuted)
+                    // on the title, not the panel: a container's identifier replaces its rows'
+                    .accessibilityIdentifier("new-inline")
                 Spacer()
                 if hSize == .regular {
                     Button(action: onDock) { Label(T("Show in sidebar"), systemImage: "sidebar.left") }
@@ -504,7 +541,8 @@ struct NewForYouInlinePanel: View {
         .overlay(RoundedRectangle(cornerRadius: DC.radius).stroke(Color.dcLine, lineWidth: 1))
         // runs again each time home reappears (back from a topic): re-read in place
         .task { if store.loaded { await store.refreshInPlace() } else { await store.load() } }
-        .accessibilityIdentifier("new-inline")
+        .onAppear { store.listAppeared() }
+        .onDisappear { store.listDisappeared() }
     }
 
     @ViewBuilder private var content: some View {
@@ -534,11 +572,14 @@ struct NewForYouInlinePanel: View {
                 }
                 ForEach(rows) { item in
                     if item.id != rows.first?.id { Divider() }
-                    Button { onOpen(item) } label: {
-                        NewForYouRow(entry: item).padding(.vertical, 8).contentShape(Rectangle())
+                    HStack(spacing: 6) {
+                        Button { onOpen(item) } label: {
+                            NewForYouRow(entry: item).padding(.vertical, 8).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("inline-" + NewForYouRow.testID(item))
+                        NewForYouMarkButton(item: item) { markNow(item) }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("inline-" + NewForYouRow.testID(item))
                     .contextMenu {
                         Button { markNow(item) } label: { Label(T("Mark read"), systemImage: "checkmark") }
                     }

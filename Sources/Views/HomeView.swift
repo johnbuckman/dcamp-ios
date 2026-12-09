@@ -69,8 +69,8 @@ final class HomeLayoutStore {
 
 struct ForumsHomeView: View {
     @Binding var path: [Dest]
-    /// New's count (topics with unread posts, plus mentions outside them, unread DMs and
-    /// new reactions) and how to re-read it (on appear, so also on return from a topic).
+    /// New's count (topics with unread posts, as on the web) and how to re-read it (on
+    /// appear, so also on return from a topic).
     var newCount = 0
     var refreshNew: () async -> Void = {}
     /// The New list, expanded under its pill like the summary, and how to open a row.
@@ -122,7 +122,8 @@ struct ForumsHomeView: View {
 
                 // On a phone the New pill sits beside the window picker, where it always fits.
                 // (New replaced the Recent activity pill; the full feed is the bell's "See all activity".)
-                SummarizeBar(kind: .home, besideWindow: hSize == .compact ? AnyView(newPill) : nil) {
+                SummarizeBar(kind: .home, besideWindow: hSize == .compact ? AnyView(newPill) : nil,
+                             otherOpen: newExpanded, onExpand: { withAnimation { newExpanded = false } }) {
                     if hSize != .compact { newPill }
                     Button { showEmailSummaries = true } label: {
                         Text(T("Email summaries") + " →").dcFont(size: 14).foregroundStyle(Color.dcMuted)
