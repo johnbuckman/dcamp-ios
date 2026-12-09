@@ -19,7 +19,7 @@ struct MainView: View {
     @State private var path: [Dest] = []
     @State private var showAccount = false
     @State private var showNotifs = false
-    @State private var notifsShowAll = false   // opened from Recent activity (full feed); reset when it closes
+    @State private var notifsShowAll = false   // the notifications sheet shows the full feed (Recent activity, or the bell's See all activity); reset when it closes
     @State private var showBookmarks = false
     @State private var bookmarks = BookmarksStore()
     @State private var pendingBookmark: BookmarkItem?
@@ -64,7 +64,7 @@ struct MainView: View {
         // Settings is a full-screen page (like the web), not a small window overlay.
         .dcFullScreenCover(isPresented: $showAccount) { SettingsView().environment(session).environment(router) }
         .dcSheet(isPresented: $showNotifs, onDismiss: {
-            notifsShowAll = false   // the bell opens on unread; only Recent activity opens the full feed
+            notifsShowAll = false   // the bell button only sets showNotifs, so reset here: the next bell tap opens on unread
             // push AFTER the sheet is gone (pushing mid-dismiss is dropped — gotcha 7)
             if let r = pendingNotifRoute { pendingNotifRoute = nil; openRoute(r) }
         }) {
@@ -252,7 +252,7 @@ struct MainView: View {
                 router.threadSiblings = [100, 101]
                 path = [.comment(100, 12)]
             }
-            else if screen != "home" && screen != "bell" && screen != "activity" { path = [.bookmarks] }
+            else if screen != "home" { path = [.bookmarks] }
             return
         }
         #endif

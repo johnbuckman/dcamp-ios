@@ -593,14 +593,19 @@ struct ActivityFeedResult: Codable {
     var unread: Int?
 }
 
-// The feed is read leniently: a row the app can't read is skipped, and numbers may arrive
-// as strings. A strict decode failed the WHOLE feed on one odd row, which the bell then
-// showed as "You're all caught up".
+// The feed is read leniently: a row that isn't an object is skipped, a field the app can't
+// read becomes nil, and numbers may arrive as strings or bools. (A strict decode used to fail
+// the WHOLE feed on one odd row.) But `items` that isn't a list at all is an error, shown as
+// one: read as an empty feed it would be a false "You're all caught up".
 extension ActivityFeedResult {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         ok = try? c.decodeIfPresent(Bool.self, forKey: .ok)
-        items = ((try? c.decodeIfPresent([Lenient<ActivityItem>].self, forKey: .items)) ?? nil)?.compactMap(\.value) ?? []
+        if c.contains(.items), try !c.decodeNil(forKey: .items) {
+            items = try c.decode([Lenient<ActivityItem>].self, forKey: .items).compactMap(\.value)
+        } else {
+            items = []
+        }
         unread = ActivityItem.looseInt(c, .unread)
     }
 }
@@ -620,10 +625,11 @@ extension ActivityItem {
         actor = try? c.decodeIfPresent(Person.self, forKey: .actor)
     }
 
-    /// An int sent as a number, a numeric string or a bool; nil when absent or unreadable.
+    /// An int sent as a number, a numeric string or a bool; nil when absent or unreadable
+    /// (a fraction is truncated; a number too big for Int is unreadable, not a crash).
     static func looseInt<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) -> Int? {
         if let i = try? c.decodeIfPresent(Int.self, forKey: key) { return i }
-        if let d = try? c.decodeIfPresent(Double.self, forKey: key) { return Int(d) }
+        if let d = try? c.decodeIfPresent(Double.self, forKey: key) { return d.isFinite ? Int(exactly: d.rounded(.towardZero)) : nil }
         if let s = try? c.decodeIfPresent(String.self, forKey: key) { return Int(s.trimmingCharacters(in: .whitespaces)) }
         if let b = try? c.decodeIfPresent(Bool.self, forKey: key) { return b ? 1 : 0 }
         return nil

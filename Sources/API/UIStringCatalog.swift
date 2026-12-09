@@ -76,6 +76,8 @@ enum UIStringCatalog {
         "Content is shown in your language automatically.",
         "Copy link",
         "Couldn't load recent activity",
+        "Couldn't mark all read",
+        "Couldn't refresh recent activity",
         "Couldn’t archive",
         "Couldn’t delete",
         "Couldn’t follow thread",

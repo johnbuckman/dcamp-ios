@@ -32,4 +32,23 @@ final class ActivityFeedDecodingTests: XCTestCase {
         XCTAssertEqual(r.items.first?.read, 1)
         XCTAssertNil(r.items.first?.ids)
     }
+
+    /// `items` that isn't a list is an error, not an empty (all caught up) feed.
+    func testItemsThatIsNotAListIsAnError() {
+        XCTAssertThrowsError(try decode(#"{"ok":true,"items":{}}"#))
+        XCTAssertThrowsError(try decode(#"{"ok":true,"items":"x"}"#))
+    }
+
+    func testMissingOrNullItemsIsAnEmptyFeed() throws {
+        XCTAssertEqual(try decode(#"{"ok":true,"unread":0}"#).items.count, 0)
+        XCTAssertEqual(try decode(#"{"ok":true,"items":null}"#).items.count, 0)
+    }
+
+    func testLooseIntEdges() throws {
+        let r = try decode(#"{"unread":" 3 ","items":[{"kind":"dm","created_at":1790000000.7,"more":1e20,"read":"yes"}]}"#)
+        XCTAssertEqual(r.unread, 3)
+        XCTAssertEqual(r.items.first?.createdAt, 1_790_000_000, "a fraction is truncated")
+        XCTAssertNil(r.items.first?.more, "too big for Int: unreadable, not a crash")
+        XCTAssertNil(r.items.first?.read, "not a number")
+    }
 }

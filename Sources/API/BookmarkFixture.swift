@@ -53,6 +53,8 @@ actor BookmarkFixtureServer {
     /// `message` calls so far (thread-load-error and thread-gone-then-ok fail the first,
     /// thread-reload-error and thread-poll-auth-lost all but the first).
     private var messageCalls = 0
+    /// activity_feed calls so far (the activity-flaky / activity-then-fail modes).
+    private var feedCalls = 0
 
     init() {
         items = BookmarkFixture.mode == "empty" ? [] : [BookmarkFixture.item(), BookmarkFixture.item(commentID: 12)] +
@@ -94,6 +96,7 @@ actor BookmarkFixtureServer {
             // tests rely on the plain fixture leaving activity_feed unanswered.
             return try await NewForYouFixtureServer.shared.data(action, params)
         case "activity_read":
+            if BookmarkFixture.mode == "activity-read-error" { throw failure() }
             return Data(#"{"ok":true}"#.utf8)
         case "dm_conversations":
             // A 1:1 whose last message has a translation, and a group of four.
@@ -212,9 +215,19 @@ actor BookmarkFixtureServer {
             return Data(##"{"ok":true,"groups":[{"type":"message","subject":"Bookmark fixture post","snippet":"A post for testing the bookmark menu.","route":"#/message/100","count":2,"new":1,"last_at":\##(now - 3600),"reactors":[{"person":{"id":-6,"name":"Other member"},"content":"&#x1F44D;","new":1,"created_at":\##(now - 3600)},{"person":{"id":-7,"name":"Third member"},"content":"Great tip","new":0,"created_at":\##(now - 86400)}]},{"type":"comment","subject":"Grinder settings","route":"#/message/100?c=12","count":1,"new":0,"last_at":\##(now - 172800),"reactors":[{"person":{"id":-6,"name":"Other member"},"content":"fa:star","new":0}]}]}"##.utf8)
         case "activity_feed" where BookmarkFixture.mode.hasPrefix("activity"):
             // activity: one unread mention + read history; activity-caught-up: read history only.
-            // Some numbers come as strings and one row is malformed, as a lenient decode must allow.
+            // activity-error: every load fails; activity-flaky: the first load fails, then as
+            // activity; activity-then-fail: the first load is caught up, every later one fails;
+            // activity-read-error: as activity, but activity_read fails; activity-auth-lost:
+            // the load answers "Please log in…" (the login expired).
+            // Some numbers come as strings, an id comes as a number, and one row isn't an
+            // object, as a lenient decode must allow.
+            feedCalls += 1
+            let mode = BookmarkFixture.mode
+            if mode == "activity-auth-lost" { throw DcampAPI.APIError(message: "Please log in to continue.", code: nil) }
+            if mode == "activity-error" || (mode == "activity-flaky" && feedCalls == 1)
+                || (mode == "activity-then-fail" && feedCalls > 1) { throw failure() }
             let now = Int(Date().timeIntervalSince1970)
-            let unread = BookmarkFixture.mode == "activity"
+            let unread = mode != "activity-caught-up" && mode != "activity-then-fail"
                 ? ##"{"kind":"mention","subject":"Unread fixture mention","route":"#/message/100","created_at":\##(now - 600),"read":0,"ids":"901","actor":{"id":-6,"name":"Other member"}},"## : ""
             return Data(##"{"ok":true,"unread":"\##(unread.isEmpty ? 0 : 1)","items":[\##(unread){"kind":"comment_own","subject":"Read fixture reply","route":"#/message/100?c=12","created_at":"\##(now - 86400)","read":"1","more":"2","ids":902,"actor":{"id":-6,"name":"Other member"}},{"kind":"dm","subject":"Read fixture message","route":"#/pings/7","created_at":\##(now - 172800),"read":1,"ids":"903"},"not a row"]}"##.utf8)
         case "search":
