@@ -421,22 +421,30 @@ struct DMListView: View {
         selected = last
     }
 
+    private var listTitle: some View {
+        Text(T("Direct Messages")).dcFont(size: 22, weight: .heavy).foregroundStyle(Color.dcInk)
+    }
+    @ViewBuilder private var listActions: some View {
+        if convos.contains(where: { $0.unreadCount > 0 }) {
+            Button { confirmMarkAll = true } label: {
+                Label(T("Mark all read"), systemImage: "checkmark.circle").dcFont(size: 14, weight: .semibold)
+            }
+            .buttonStyle(.plain).foregroundStyle(Color.dcAccent).padding(.trailing, 10)
+        }
+        if session.canPost {   // read-only members can't start one (web parity)
+            Button { composing = true } label: { Image(systemName: "square.and.pencil") }
+                .buttonStyle(.plain).foregroundStyle(Color.dcAccent)
+        }
+    }
+
     private var listColumn: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text(T("Direct Messages")).dcFont(size: 22, weight: .heavy).foregroundStyle(Color.dcInk)
-                    Spacer()
-                    if convos.contains(where: { $0.unreadCount > 0 }) {
-                        Button { confirmMarkAll = true } label: {
-                            Label(T("Mark all read"), systemImage: "checkmark.circle").dcFont(size: 14, weight: .semibold)
-                        }
-                        .buttonStyle(.plain).foregroundStyle(Color.dcAccent).padding(.trailing, 10)
-                    }
-                    if session.canPost {   // read-only members can't start one (web parity)
-                        Button { composing = true } label: { Image(systemName: "square.and.pencil") }
-                            .buttonStyle(.plain).foregroundStyle(Color.dcAccent)
-                    }
+                // One line when it fits; at large text sizes the actions go under the title
+                // (side by side they squeezed both into mid-word breaks: "Dire/ct", "Mar/k").
+                ViewThatFits(in: .horizontal) {
+                    HStack { listTitle; Spacer(); listActions }
+                    VStack(alignment: .leading, spacing: 8) { listTitle; HStack(spacing: 16) { listActions } }
                 }
                 .confirmationDialog(T("Mark all your direct messages as read?"), isPresented: $confirmMarkAll, titleVisibility: .visible) {
                     Button(T("Mark all read")) {
@@ -875,6 +883,7 @@ struct DMThreadView: View {
                     Image(systemName: "lock").foregroundStyle(Color.dcMuted)
                     Text(T("You have read-only access — direct messages are for current Decent machine owners."))
                         .font(.footnote).foregroundStyle(Color.dcMuted)
+                        .fixedSize(horizontal: false, vertical: true)   // all of it at large sizes
                 }
                 .padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Color.dcBg)
             }
@@ -882,6 +891,7 @@ struct DMThreadView: View {
             if sessionStore.bcLinked, store.thread.bcSynced?.on == true {
                 Text(T("What you write will be cross-posted to Basecamp."))
                     .font(.caption).foregroundStyle(Color.dcMuted)
+                    .fixedSize(horizontal: false, vertical: true)   // was cut to "cross-posted t…" at large sizes
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16).padding(.bottom, 8)
                     .background(Color.dcBg)

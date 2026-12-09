@@ -69,6 +69,11 @@ struct SearchView: View {
                 Section { askDerekPanel }
             }
             Section { filterBar }
+            // In the list, under the filters: as an overlay it was drawn over them at large sizes.
+            if showsEmptyState {
+                Section { emptyState.frame(maxWidth: .infinity) }
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+            }
             if !visiblePeople.isEmpty {
                 Section(T("People") + " (\(visiblePeople.count))") {
                     ForEach(showAllPeople ? visiblePeople : Array(visiblePeople.prefix(peopleCap))) { person in
@@ -104,7 +109,6 @@ struct SearchView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Color.dcBg)
-        .overlay { emptyState }
         .searchable(text: $query, isPresented: $searchActive, prompt: Text(T("Search dcamp")))
         .task {
             // Opened from the search button: put the cursor in the field, like the web.
@@ -242,6 +246,10 @@ struct SearchView: View {
         .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
     }
 
+    /// True when `emptyState` has something to show (no empty section above the results).
+    private var showsEmptyState: Bool {
+        searching || query.count < 2 || searchError != nil || (visibleResults.isEmpty && visiblePeople.isEmpty)
+    }
     @ViewBuilder private var emptyState: some View {
         if searching {
             ProgressView()

@@ -61,6 +61,7 @@ final class ComposerModel {
     var html = ""
     var contentLength = 0
     var contentHeight: CGFloat = 0     // editor content height reported by the WebView (auto-grow)
+    var toolbarHeight: CGFloat = 44    // the Trix toolbar's real height (grows with the text size)
     var ready = false
     var editorFocused = false      // editor has the caret (JS focus event) — drives keyboard scrolling
     var mentionQuery: String?      // non-nil while typing "@query"
@@ -214,8 +215,13 @@ struct InlineComposer: View {
     @State private var sending = false
 
     /// Auto-grow: the WebView reports its content height; the composer grows from a
-    /// compact single-line size up to a cap, then scrolls internally (#9).
-    private var composerHeight: CGFloat { min(max(model.contentHeight + 44, 120), 280) }
+    /// compact single-line size up to a cap, then scrolls internally (#9). The toolbar's
+    /// height is reported too: at a large text size it is far taller than 44pt, and a
+    /// fixed allowance left it covering the text area. At the default size the result
+    /// stays within a few points of the old 120pt minimum.
+    private var composerHeight: CGFloat {
+        min(max(model.contentHeight + model.toolbarHeight, 120), model.toolbarHeight + 236)
+    }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -506,7 +512,8 @@ struct ComposerWebView: UIViewRepresentable {
             case "change":
                 model.html = body["html"] as? String ?? ""
                 model.contentLength = body["length"] as? Int ?? 0
-                if let h = body["height"] as? Int, h > 0 { model.contentHeight = CGFloat(h) }
+                if let h = body["height"] as? Int, h > 0, CGFloat(h) != model.contentHeight { model.contentHeight = CGFloat(h) }
+                if let t = body["toolbar"] as? Int, t > 0, CGFloat(t) != model.toolbarHeight { model.toolbarHeight = CGFloat(t) }
             case "mention":
                 model.mentionQuery = body["q"] as? String
             case "submit":
