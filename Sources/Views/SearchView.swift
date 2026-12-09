@@ -87,7 +87,7 @@ struct SearchView: View {
                         Button { open(hit) } label: { SearchHitRow(hit: hit, terms: queryTerms) }
                     }
                     if filteredOut {
-                        Text(T("No matches.")).dcFont(size: 15).foregroundStyle(Color.dcMuted)
+                        Text(T("No matches.")).foregroundStyle(Color.dcMuted)
                             .accessibilityIdentifier("search-filtered-out")
                     }
                 }
@@ -139,7 +139,7 @@ struct SearchView: View {
           VStack(spacing: 0) {
             PostedByRow(selected: selectedPeople.isEmpty && !expertsOnly, id: "search-people-all",
                         onTap: { selectedPeople = []; expertsOnly = false }) {
-                Text(T("Everyone")).dcFont(size: 15).foregroundStyle(Color.dcInk)
+                Text(T("Everyone")).foregroundStyle(Color.dcInk)
             }
             ForEach(showAllPeople ? people : Array(people.prefix(peopleCap))) { person in
                 Divider()
@@ -147,7 +147,7 @@ struct SearchView: View {
                             onAvatar: { router.personID = person.id }, avatar: person,
                             onTap: { togglePerson(person.id) }) {
                     HStack(spacing: 10) {
-                        Text(person.name).dcFont(size: 15).foregroundStyle(Color.dcInk).lineLimit(1)
+                        Text(person.name).foregroundStyle(Color.dcInk).lineLimit(1)
                         // one-line row: keep the badge on one line, truncate the name
                         // (MachineBadge wraps only inside AuthorLine's FlowLayout)
                         MachineBadge(person: person).lineLimit(1).fixedSize()
