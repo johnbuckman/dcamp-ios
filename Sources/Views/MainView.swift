@@ -19,6 +19,7 @@ struct MainView: View {
     @State private var path: [Dest] = []
     @State private var showAccount = false
     @State private var showNotifs = false
+    @State private var notifsShowAll = false   // opened from Recent activity (full feed); reset when it closes
     @State private var showBookmarks = false
     @State private var bookmarks = BookmarksStore()
     @State private var pendingBookmark: BookmarkItem?
@@ -62,10 +63,11 @@ struct MainView: View {
         // Settings is a full-screen page (like the web), not a small window overlay.
         .dcFullScreenCover(isPresented: $showAccount) { SettingsView().environment(session).environment(router) }
         .dcSheet(isPresented: $showNotifs, onDismiss: {
+            notifsShowAll = false   // the bell opens on unread; only Recent activity opens the full feed
             // push AFTER the sheet is gone (pushing mid-dismiss is dropped — gotcha 7)
             if let r = pendingNotifRoute { pendingNotifRoute = nil; openRoute(r) }
         }) {
-            NotificationsView(store: notifStore) { pendingNotifRoute = $0 }
+            NotificationsView(store: notifStore, showAll: $notifsShowAll) { pendingNotifRoute = $0 }
                 .environment(session).environment(router)
         }
         .dcSheet(isPresented: $showBookmarks, onDismiss: {
@@ -109,7 +111,7 @@ struct MainView: View {
 
     private var stack: some View {
         NavigationStack(path: $path) {
-            ForumsHomeView(path: $path, activityUnread: notifStore.unread) { showNotifs = true }
+            ForumsHomeView(path: $path, activityUnread: notifStore.unread) { notifsShowAll = true; showNotifs = true }
                 .navigationDestination(for: Dest.self) { dest in
                     destination(dest).dcWideBack().modifier(DCTextSizePreference())
                         .toolbar {
@@ -230,11 +232,13 @@ struct MainView: View {
             else if screen == "search" { path = [.search] }
             else if screen == "chat" { path = [.chat] }
             else if screen == "dms" { path = [.dms] }
+            else if screen == "bell" { notifsShowAll = false; showNotifs = true }
+            else if screen == "activity" { notifsShowAll = true; showNotifs = true }
             else if screen == "anchored-navigation" {
                 router.threadSiblings = [100, 101]
                 path = [.comment(100, 12)]
             }
-            else if screen != "home" { path = [.bookmarks] }
+            else if screen != "home" && screen != "bell" && screen != "activity" { path = [.bookmarks] }
             return
         }
         #endif

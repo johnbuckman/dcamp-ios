@@ -15,6 +15,8 @@ final class NotificationsStore {
     var unread = 0
     var feedLimit = 80
     var loadingFeed = false
+    /// The last feed load failed (shown instead of a false "You're all caught up"); nil once one loads.
+    var feedError: String?
     /// The newest freshly-arrived notification to toast (MainView observes it).
     var toast: Notif?
 
@@ -61,7 +63,13 @@ final class NotificationsStore {
         #endif
         if let limit { feedLimit = limit }
         loadingFeed = true; defer { loadingFeed = false }
-        guard let r = try? await api.activityFeed(limit: feedLimit) else { return }
+        let r: ActivityFeedResult
+        do { r = try await api.activityFeed(limit: feedLimit) } catch {
+            if (error as? URLError)?.code == .cancelled || error is CancellationError { return }
+            feedError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription
+            return
+        }
+        feedError = nil
         feed = r.items
         unread = r.unread ?? unread
         updateBadge()

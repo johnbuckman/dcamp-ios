@@ -1,0 +1,58 @@
+import XCTest
+
+/// The bell like the web's (dcamp.js fillBell): unread rows only, "You're all caught up" when
+/// there are none, and "See all activity" to the full feed. A feed that fails to load says so
+/// instead of a false "all caught up". Offline fixture modes: activity (one unread mention +
+/// read history), activity-caught-up (read history only); other modes fail activity_feed.
+final class BellActivityUITests: XCTestCase {
+    private func launch(_ mode: String, screen: String = "bell") -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["DCAMP_BOOKMARKS_TEST"] = mode
+        app.launchEnvironment["DCAMP_BOOKMARKS_SCREEN"] = screen
+        app.launch()
+        return app
+    }
+
+    private func row(_ app: XCUIApplication, _ subject: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", subject)).firstMatch
+    }
+
+    func testCaughtUpBellStillOffersAllActivity() {
+        let app = launch("activity-caught-up")
+        XCTAssertTrue(app.staticTexts["You’re all caught up"].waitForExistence(timeout: 10))
+        XCTAssertFalse(row(app, "Read fixture reply").exists, "the bell lists unread rows only")
+        let seeAll = app.buttons["see-all-activity"]
+        XCTAssertTrue(seeAll.waitForExistence(timeout: 5), "caught up, the bell still offers See all activity")
+        seeAll.tap()
+        XCTAssertTrue(row(app, "Read fixture reply").waitForExistence(timeout: 5), "See all activity shows the read history")
+        XCTAssertTrue(row(app, "Read fixture message").exists, "a malformed row doesn't hide the others")
+        XCTAssertTrue(app.navigationBars["Recent activity"].exists)
+        XCTAssertFalse(app.buttons["see-all-activity"].exists)
+    }
+
+    func testBellShowsUnreadThenEverythingWithEarlier() {
+        let app = launch("activity")
+        XCTAssertTrue(row(app, "Unread fixture mention").waitForExistence(timeout: 10))
+        XCTAssertFalse(row(app, "Read fixture reply").exists, "read rows wait for See all activity")
+        app.buttons["see-all-activity"].tap()
+        XCTAssertTrue(row(app, "Read fixture reply").waitForExistence(timeout: 5))
+        XCTAssertTrue(row(app, "Unread fixture mention").exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Earlier")).firstMatch.exists)
+    }
+
+    func testRecentActivityOpensTheFullFeed() {
+        let app = launch("activity-caught-up", screen: "home")
+        let button = app.buttons["recent-activity"]
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        button.tap()
+        XCTAssertTrue(row(app, "Read fixture reply").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["You’re all caught up"].exists)
+    }
+
+    func testFailedFeedIsNotShownAsCaughtUp() {
+        let app = launch("populated")   // the fixture doesn't answer activity_feed here
+        XCTAssertTrue(app.staticTexts["Couldn't load recent activity"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["You’re all caught up"].exists)
+        XCTAssertTrue(app.buttons["Try again"].exists)
+    }
+}
