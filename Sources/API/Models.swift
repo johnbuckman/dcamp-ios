@@ -1032,9 +1032,6 @@ struct NewForYouItem: Codable, Identifiable, Hashable {
     var destination: Dest { firstUnreadCid.map { .comment(mid, $0) } ?? .thread(mid) }
 }
 
-/// A `new_for_you` page. The totals cover the whole list, not just this page.
-/// `snapshot` bounds a whole-list mark read; `next_cursor` ("<latest_at>,<mid>") is
-/// null on the last page.
 /// One row of the New page: a topic (with any unread mentions of you in it), an unread
 /// mention outside New's topics (the Chat Room, or a forum New doesn't cover), or a
 /// DM conversation with unread messages.
@@ -1075,10 +1072,25 @@ enum NewForYouEntry: Identifiable, Hashable {
     }
 }
 
+/// A `new_for_you` page. The totals cover the whole list, not just this page.
+/// `snapshot` bounds a whole-list mark read; `next_cursor` ("<latest_at>,<mid>") is
+/// null on the last page.
 struct NewForYouPage: Codable {
     var items: [NewForYouItem] = []
     var totalTopics: Int?
     var totalUnread: Int?
     var snapshot: Int?
     var nextCursor: String?
+}
+
+extension NewForYouPage {
+    /// A page with no `items` key is an empty page, not a decoding failure.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try c.decodeIfPresent([NewForYouItem].self, forKey: .items) ?? []
+        totalTopics = try c.decodeIfPresent(Int.self, forKey: .totalTopics)
+        totalUnread = try c.decodeIfPresent(Int.self, forKey: .totalUnread)
+        snapshot = try c.decodeIfPresent(Int.self, forKey: .snapshot)
+        nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
+    }
 }

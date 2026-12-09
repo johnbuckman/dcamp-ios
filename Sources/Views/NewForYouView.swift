@@ -1,8 +1,28 @@
 import SwiftUI
 
+/// Background time for one job. `end()` runs once, whether the job finishes or the
+/// system's time runs out first (iOS ends the app if an expired task isn't ended).
+@MainActor
+private final class BackgroundTask {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init(name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}
+
 /// The New page (johnbuckman/dcamp-ios#11), pushed like a forum: one row per topic
-/// with unread posts (marked when it mentions you), per other unread mention, and per
-/// DM conversation with unread messages, newest first, each with its unread count.
+/// with unread posts (marked when it mentions you), per other unread mention, per DM
+/// conversation with unread messages, and one for new reactions on your posts, newest
+/// first, each with its unread count.
 /// Tapping a row opens it (a topic at its first unread reply); Back comes here again
 /// with that row gone and the list re-read, so you can work down it. Swipe or the row's menu marks a
 /// row read without opening it (held until you leave the page, so shake or ⌘Z can
@@ -63,12 +83,12 @@ struct NewForYouView: View {
         .onDisappear { Task { await store.leave() } }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .background, !store.held.isEmpty else { return }
-            // Ask for time to finish the send; if it doesn't finish the topics just
-            // stay unread.
-            let bg = UIApplication.shared.beginBackgroundTask(withName: "new-for-you-marks")
+            // Ask for time to finish the send; if it runs out, the rows not sent
+            // just stay unread.
+            let bg = BackgroundTask(name: "new-for-you-marks")
             Task {
                 await store.flush()
-                UIApplication.shared.endBackgroundTask(bg)
+                bg.end()
             }
         }
     }

@@ -16,6 +16,10 @@ import Foundation
 /// mentions and DMs: an unread mention in topic 100 (folded into its row), one in the
 /// Chat Room (its own row), a read mention and an unread reply (both left out), and
 /// group DM 8 with 2 unread. `empty` has none of them.
+///
+/// Unit tests reach in with hooks: `newActivity()` (a DM message and a reaction arrive),
+/// `addToBell(_:)`, `serveStale(mid:)` (an answer from before a mark landed), and
+/// switches for the bell and DM list failing, marks failing, and a lost sign-in.
 actor NewForYouFixtureServer {
     /// Set by New's UI tests; only then does this fixture answer the bell and DM list.
     nonisolated static var isOn: Bool { ProcessInfo.processInfo.environment["DCAMP_NEW_TEST"] != nil }
@@ -45,13 +49,24 @@ actor NewForYouFixtureServer {
     private var feedRead: Set<String> = []
     /// The reaction roundup (`boostsum`, no ids) has been cleared.
     private var boostsRead = false
-    /// The last `activity_read` that cleared the roundup (for tests).
+    /// How many `activity_read boosts=1` requests cleared the roundup (for tests).
     private(set) var reactionsCleared = 0
+    /// How many one-message DM reads (`dm_thread`) were sent (for tests).
+    private(set) var dmReads = 0
+    /// The last `new_for_you` limit asked for (for tests).
+    private(set) var lastListLimit: Int?
+    /// The bell and the DM list fail; topics still load (for tests).
+    private(set) var extrasDown = false
+    /// Every action answers as a server does for a lost sign-in (for tests).
+    private(set) var signedOut = false
+    /// Marks fail (`read-error`, or switched on by a test).
+    private var readsFail: Bool
     /// The last `activity_read` ids (for tests).
     private(set) var lastActivityRead: String?
     /// DM conversation → unread messages.
     private var dmUnread: [Int: Int] = [:]
-    private let dmLastAt: Int
+    private var dmLastAt: Int
+    private var dmLastID = 90
 
     init(mode: String = ProcessInfo.processInfo.environment["DCAMP_NEW_TEST"] ?? "populated",
          latency: Duration = .milliseconds(200)) {
@@ -82,6 +97,7 @@ actor NewForYouFixtureServer {
         }
         topics = mode == "empty" ? [] : t
         lateReplyPending = mode == "late"
+        readsFail = mode == "read-error"
         dmLastAt = now - 1200
         if mode != "empty" {
             feed = [
@@ -109,6 +125,8 @@ actor NewForYouFixtureServer {
 
     func data(_ action: String, _ params: [String: String]) async throws -> Data {
         try await Task.sleep(for: latency)     // like a real round trip
+        if signedOut { throw DcampAPI.APIError(message: "Please log in to use dcamp.", code: nil) }
+        if extrasDown && (action == "activity_feed" || action == "dm_conversations") { throw failure() }
         switch action {
         case "new_for_you":
             if mode == "error" || mode == "topics-error" { throw failure() }
@@ -122,7 +140,7 @@ actor NewForYouFixtureServer {
             }
             return try encode(ActivityFeedResult(ok: true, items: items, unread: items.filter { !$0.isRead }.count))
         case "activity_read":
-            if mode == "read-error" { throw failure() }
+            if readsFail { throw failure() }
             let ids = params["ids"] ?? ""
             let boosts = params["boosts"] == "1"
             if boosts { boostsRead = true; reactionsCleared += 1 }
@@ -134,13 +152,14 @@ actor NewForYouFixtureServer {
             if mode == "error" { throw failure() }
             return dmConversations()
         case "dm_thread":
+            dmReads += 1
             dmOpened(Int(params["id"] ?? "") ?? 0)
             return Data(#"{"ok":true,"id":8,"members":[],"messages":[],"has_more":0,"max_id":90}"#.utf8)
         case "mark_read":
             markReadScope(params["scope"] ?? "all")
             return Data(#"{"ok":true}"#.utf8)
         case "new_for_you_read":
-            if mode == "read-error" { throw failure() }
+            if readsFail { throw failure() }
             lastRead = params
             if lateReplyPending { landLateReply() }
             if params["all"] == "1" {
@@ -172,7 +191,7 @@ actor NewForYouFixtureServer {
     /// from `dmUnread`).
     func dmConversations() -> Data {
         let unread8 = dmUnread[8] ?? 0
-        return Data(##"{"ok":true,"has_more":0,"conversations":[{"id":7,"last_at":1790006000,"last":"<p>Bonjour à tous</p>","last_tr":"Hello everyone","last_id":100,"unread":0,"members":[{"id":-6,"name":"Other member","initials":"OM","avatar_color":"#2563eb"}]},{"id":8,"last_at":\##(dmLastAt),"last":"<p>Group plans</p>","last_tr":"","last_id":90,"unread":\##(unread8),"members":[{"id":-6,"name":"Other member","initials":"OM","avatar_color":"#2563eb"},{"id":-7,"name":"Third person","initials":"TP","avatar_color":"#b45309"},{"id":-8,"name":"Fourth person","initials":"FP","avatar_color":"#0f9c7c"},{"id":-9,"name":"Fifth person","initials":"FI","avatar_color":"#7c3aed"}]}]}"##.utf8)
+        return Data(##"{"ok":true,"has_more":0,"conversations":[{"id":7,"last_at":1790006000,"last":"<p>Bonjour à tous</p>","last_tr":"Hello everyone","last_id":100,"unread":0,"members":[{"id":-6,"name":"Other member","initials":"OM","avatar_color":"#2563eb"}]},{"id":8,"last_at":\##(dmLastAt),"last":"<p>Group plans</p>","last_tr":"","last_id":\##(dmLastID),"unread":\##(unread8),"members":[{"id":-6,"name":"Other member","initials":"OM","avatar_color":"#2563eb"},{"id":-7,"name":"Third person","initials":"TP","avatar_color":"#b45309"},{"id":-8,"name":"Fourth person","initials":"FP","avatar_color":"#0f9c7c"},{"id":-9,"name":"Fifth person","initials":"FI","avatar_color":"#7c3aed"}]}]}"##.utf8)
     }
 
     private func encode<T: Encodable>(_ v: T) throws -> Data {
@@ -180,6 +199,32 @@ actor NewForYouFixtureServer {
         e.keyEncodingStrategy = .convertToSnakeCase
         return try e.encode(v)
     }
+
+    // MARK: Test hooks
+
+    /// A DM message and a reaction arrive after the list loaded: DM 8 gets a newer
+    /// unread message and the reaction roundup a newer reaction.
+    func newActivity() {
+        let now = Int(Date().timeIntervalSince1970)
+        dmLastAt = now
+        dmLastID += 1
+        dmUnread[8, default: 0] += 1
+        if let i = feed.firstIndex(where: { $0.kind == "boostsum" }) {
+            feed[i].createdAt = now
+            feed[i].more = (feed[i].more ?? 0) + 1
+        }
+        boostsRead = false
+    }
+
+    func setExtrasDown(_ down: Bool) { extrasDown = down }
+    func setSignedOut(_ out: Bool) { signedOut = out }
+    func setReadsFail(_ fail: Bool) { readsFail = fail }
+
+    /// Put another item in the bell.
+    func addToBell(_ item: ActivityItem) { feed.append(item) }
+
+    /// Answer as if the marks on topic `mid` hadn't landed yet: a stale answer.
+    func serveStale(mid: Int) { readThrough[mid] = nil }
 
     /// The `message` action records a visit: the whole topic is read.
     func opened(_ mid: Int) {
@@ -202,6 +247,7 @@ actor NewForYouFixtureServer {
 
     private func list(_ params: [String: String]) throws -> Data {
         let limit = min(max(Int(params["limit"] ?? "") ?? 50, 1), 200)
+        lastListLimit = limit
         var rows = visible
         if let before = params["before"] {
             let c = before.split(separator: ",").compactMap { Int($0) }

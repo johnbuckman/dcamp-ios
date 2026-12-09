@@ -21,7 +21,7 @@ final class NewForYouStore {
 
     /// Loaded topic rows in the server's order (newest unread first), held ones included.
     private(set) var rows: [NewForYouItem] = []
-    /// Unread mentions of you, from the bell.
+    /// Unread mentions of you, from the bell (only ones with notification ids).
     private(set) var mentions: [ActivityItem] = []
     /// DM conversations with unread messages.
     private(set) var dms: [DMConversation] = []
@@ -36,20 +36,38 @@ final class NewForYouStore {
     private(set) var loading = false
     private(set) var loadingMore = false
     private(set) var loaded = false
-    /// Why the list couldn't load or refresh (shown with Retry, never as "caught up").
-    private(set) var loadError: String?
+    /// Why the topic list couldn't load, refresh or page (shown with Retry, never as
+    /// "caught up").
+    private(set) var topicsError: String?
+    /// Why the mentions or DMs couldn't load. Kept apart from `topicsError`, so a page
+    /// of topics loading fine doesn't clear it.
+    private(set) var extrasError: String?
+    /// What the page shows with Retry: either part's error.
+    var loadError: String? { topicsError ?? extrasError }
     /// A mark that failed to reach the server; MainView shows it once and clears it.
     var actionError: String?
+    /// Called when an answer says the sign-in is gone (MainView signs the member out).
+    var onAuthLost: (@MainActor () -> Void)?
     /// Rows marked read on the page and not yet sent, oldest first.
     private(set) var held: [NewForYouEntry] = []
     /// Marks being sent right now (row ids): still hidden and counted out until the answer.
     private(set) var inFlight: Set<String> = []
     /// Bumped by each first-page load and Mark all read; an older answer is dropped.
     private var generation = 0
+    /// Bumped when marks finish sending; a count or bell/DM answer fetched across one
+    /// may predate it, so it's dropped.
+    private var markStamp = 0
+    /// Bumped by each mentions/DMs fetch and each count fetch: only the latest applies.
+    private var extrasSeq = 0
+    private var countSeq = 0
     /// Rows opened from the page (row id → the time the row showed). Opening one reads
     /// it, so it stays out of the list on the way back even if the server hasn't caught
-    /// up yet, until something newer lands on it.
+    /// up yet, until something newer lands on it. A fresh first load forgets them.
     private(set) var opened: [String: Int] = [:]
+    /// Rows the server confirmed read from here (row id → the time the row showed). An
+    /// answer fetched before the mark landed can list them again; they stay hidden
+    /// unless something newer lands on them.
+    private var markedRead: [String: Int] = [:]
     /// Topics New listed at the last count, so the pill can tell which mentions are in
     /// a listed topic (and so not counted twice) before the page has loaded them.
     private var countedTopicMids: Set<Int> = []
@@ -125,14 +143,37 @@ final class NewForYouStore {
     var isCaughtUp: Bool { loaded && loadError == nil && visibleEntries.isEmpty && !canLoadMore }
 
     private func isHidden(_ e: NewForYouEntry) -> Bool {
-        held.contains { $0.id == e.id } || inFlight.contains(e.id) || (opened[e.id].map { e.time <= $0 } ?? false)
+        held.contains { $0.id == e.id } || inFlight.contains(e.id)
+            || (opened[e.id].map { e.time <= $0 } ?? false)
+            || (markedRead[e.id].map { e.time <= $0 } ?? false)
+    }
+
+    /// The row was read on the server through the time it showed.
+    private func recordRead(_ e: NewForYouEntry) {
+        markedRead[e.id] = max(markedRead[e.id] ?? 0, e.time)
+    }
+
+    /// True (and the member is signed out) when `error` says the sign-in is gone.
+    @discardableResult
+    private func noteAuthLost(_ error: Error) -> Bool {
+        guard (error as? DcampAPI.APIError)?.isAuthLost == true else { return false }
+        onAuthLost?()
+        return true
+    }
+
+    /// Show a failed mark in MainView's alert, unless the failure signed the member out.
+    private func reportAction(_ error: Error) {
+        if !noteAuthLost(error) { actionError = error.localizedDescription }
     }
 
     // MARK: - Loading
 
-    /// Mentions and DMs, fetched together. A part that fails is left as it was, and
-    /// its error is returned.
-    private func loadExtras() async -> String? {
+    /// Mentions, DMs and the reaction roundup, fetched together. A part that fails is
+    /// left as it was and sets `extrasError`. An answer is dropped when a newer fetch
+    /// started meanwhile or marks finished sending (it may list them again).
+    private func loadExtras() async {
+        extrasSeq += 1
+        let seq = extrasSeq, stamp = markStamp
         let api = api
         async let feed: Result<ActivityFeedResult, Error> = {
             do { return .success(try await api.activityFeed(limit: Self.feedLimit)) } catch { return .failure(error) }
@@ -140,35 +181,53 @@ final class NewForYouStore {
         async let convos: Result<DcampAPI.DMConversationsPage, Error> = {
             do { return .success(try await api.dmConversations(offset: 0, limit: Self.dmLimit)) } catch { return .failure(error) }
         }()
+        let (f, c) = await (feed, convos)
+        // Leaving the page cancels the load: its failed fetches aren't errors.
+        guard seq == extrasSeq, stamp == markStamp, !Task.isCancelled else { return }
         var failure: String?
-        switch await feed {
+        switch f {
         case .success(let f):
-            mentions = f.items.filter { $0.kind == "mention" && !$0.isRead }
+            // A mention without ids can't be marked read: leave it to the bell.
+            mentions = f.items.filter { $0.kind == "mention" && !$0.isRead && !($0.ids ?? "").isEmpty }
             reactions = f.items.first { $0.kind == "boostsum" && !$0.isRead }
-        case .failure(let e): failure = e.localizedDescription
+        case .failure(let e):
+            noteAuthLost(e)
+            failure = e.localizedDescription
         }
-        switch await convos {
+        switch c {
         case .success(let c): dms = c.conversations.filter { $0.unreadCount > 0 }
-        case .failure(let e): failure = failure ?? e.localizedDescription
+        case .failure(let e):
+            noteAuthLost(e)
+            failure = failure ?? e.localizedDescription
         }
-        return failure
+        extrasError = failure
     }
 
     /// The pill's count. Topics come from a one-row page, or from up to 200 rows when
     /// there are mentions to match against them. A failure keeps the last count.
-    /// Rows hidden here (opened, say) that the server no longer lists are dropped, so
-    /// the server's lower total isn't reduced for them a second time.
+    /// Rows hidden here (opened, say) that the server's page should list but doesn't
+    /// are dropped, so the server's lower total isn't reduced for them a second time.
     func refreshCount() async {
-        _ = await loadExtras()
+        await loadExtras()
+        countSeq += 1
+        let seq = countSeq, stamp = markStamp, gen = generation
         let hiddenRows = rows.filter { isHidden(.topic($0, mentions: [])) }
         // Enough rows to see past the loaded ones (with room for newer topics above them).
         let limit = min(200, max(mentions.isEmpty ? 1 : 200, hiddenRows.isEmpty ? 1 : rows.count + 20))
-        guard let page = try? await api.newForYou(limit: limit) else { return }
-        serverTotal = page.totalTopics ?? 0
+        let page: NewForYouPage
+        do { page = try await api.newForYou(limit: limit) } catch { noteAuthLost(error); return }
+        // A mark that finished meanwhile already took its rows off the total; this
+        // answer may still count them.
+        guard seq == countSeq, stamp == markStamp else { return }
+        if let total = page.totalTopics { serverTotal = total }
         if !mentions.isEmpty { countedTopicMids = Set(page.items.map(\.mid)) }
-        if !hiddenRows.isEmpty, limit > 1 {
+        if !hiddenRows.isEmpty, limit > 1, gen == generation {
             let listed = Set(page.items.map(\.mid))
-            let gone = Set(hiddenRows.map(\.mid)).subtracting(listed)
+            // Only rows the page reaches are known gone: one older than its last row
+            // may just be on a later page.
+            let last = page.items.last.map { ($0.latestAt, $0.mid) }
+            let reached = { (r: NewForYouItem) in page.nextCursor == nil || last.map { (r.latestAt, r.mid) >= $0 } ?? true }
+            let gone = Set(hiddenRows.filter { !listed.contains($0.mid) && reached($0) }.map(\.mid))
             rows.removeAll { gone.contains($0.mid) }
         }
     }
@@ -181,23 +240,29 @@ final class NewForYouStore {
         let gen = generation
         loading = true
         defer { if gen == generation { loading = false } }
-        async let extrasFailure = loadExtras()
+        async let extras: Void = loadExtras()
         do {
             let page = try await api.newForYou(limit: Self.pageSize)
-            let extras = await extrasFailure
+            await extras
             guard gen == generation else { return }     // a newer load or Mark all read won
             opened = [:]
-            rows = page.items
-            cursor = page.nextCursor
-            snapshot = page.snapshot
-            serverTotal = page.totalTopics ?? page.items.count
-            loadError = extras
+            apply(page)
+            topicsError = nil
             loaded = true
         } catch {
-            _ = await extrasFailure
+            await extras
+            noteAuthLost(error)
             // Leaving the page (into a row tapped early) cancels this: not an error.
-            if gen == generation, !Task.isCancelled { loadError = error.localizedDescription }
+            if gen == generation, !Task.isCancelled { topicsError = error.localizedDescription }
         }
+    }
+
+    /// Replace the rows with a first page (or a re-read of as many rows as are loaded).
+    private func apply(_ page: NewForYouPage) {
+        rows = page.items
+        cursor = page.nextCursor
+        snapshot = page.snapshot
+        serverTotal = page.totalTopics ?? page.items.count
     }
 
     /// A row is being opened from the page. Opening a topic or DM reads it on the
@@ -217,19 +282,17 @@ final class NewForYouStore {
         guard loaded, !loading, !loadingMore else { return }
         await flush()
         let gen = generation
-        async let extrasFailure = loadExtras()
+        async let extras: Void = loadExtras()
         do {
             let page = try await api.newForYou(limit: min(max(Self.pageSize, rows.count), 200))
-            let extras = await extrasFailure
+            await extras
             guard gen == generation else { return }
-            rows = page.items
-            cursor = page.nextCursor
-            snapshot = page.snapshot
-            serverTotal = page.totalTopics ?? page.items.count
-            loadError = extras
+            apply(page)
+            topicsError = nil
         } catch {
-            _ = await extrasFailure
-            if gen == generation, !Task.isCancelled { loadError = error.localizedDescription }   // keeps the rows, offers Retry
+            await extras
+            noteAuthLost(error)
+            if gen == generation, !Task.isCancelled { topicsError = error.localizedDescription }   // keeps the rows, offers Retry
         }
     }
 
@@ -247,9 +310,10 @@ final class NewForYouStore {
             rows += page.items.filter { !have.contains($0.mid) }
             self.cursor = page.nextCursor
             if let total = page.totalTopics { serverTotal = total }
-            loadError = nil
+            topicsError = nil                           // a mentions/DMs error stays
         } catch {
-            if gen == generation { loadError = error.localizedDescription }
+            noteAuthLost(error)
+            if gen == generation { topicsError = error.localizedDescription }
         }
     }
 
@@ -277,11 +341,13 @@ final class NewForYouStore {
         held.removeAll { $0.id == e.id }
     }
 
-    /// Send held marks: topics in one request, each up to the `latest_at` its row
-    /// showed; their mentions and mention rows in one bell request; each DM by a
-    /// one-message read. Undo can't take them back after this; the rows stay hidden
-    /// while they're sent. A part that fails shows its rows again (still unread on the
-    /// server), sets `actionError`, and the error is returned.
+    /// Send held marks, all parts at once: topics in one request, each up to the
+    /// `latest_at` its row showed; their mentions and mention rows in one bell request;
+    /// DMs and the reaction roundup only if nothing newer arrived since their rows
+    /// showed (see `readBounded`). Undo can't take them back after this; the rows stay
+    /// hidden while they're sent. A part that fails shows its rows again (still unread
+    /// on the server), sets `actionError` (unless the sign-in is gone), and the error
+    /// is returned.
     @discardableResult
     func flush() async -> String? {
         guard !held.isEmpty else { return nil }
@@ -290,100 +356,185 @@ final class NewForYouStore {
         held.removeAll { ids.contains($0.id) }
         inFlight.formUnion(ids)
         undoManager.removeAllActions()
-        defer { inFlight.subtract(ids) }
-        var failure: String?
+        defer {
+            inFlight.subtract(ids)
+            markStamp += 1
+        }
 
         let topics = batch.compactMap { e -> NewForYouItem? in
             if case .topic(let t, _) = e { return t } else { return nil }
         }
-        if !topics.isEmpty {
-            do {
-                try await api.newForYouRead(topics)
-                let mids = Set(topics.map(\.mid))
-                rows.removeAll { mids.contains($0.mid) }
-                if let t = serverTotal { serverTotal = max(t - topics.count, 0) }
-            } catch { failure = error.localizedDescription }
-        }
         let mentionIDs = batch.flatMap(\.mentionIDs)
-        if !mentionIDs.isEmpty {
-            do {
-                try await api.activityReadIDs(mentionIDs)
-                mentions.removeAll { mentionIDs.contains($0.ids ?? "") }
-            } catch { failure = failure ?? error.localizedDescription }
+        let shownDMs = batch.compactMap { e -> DMConversation? in
+            if case .dm(let d) = e { return d } else { return nil }
         }
-        for case .dm(let d) in batch {
-            do {
-                try await api.dmMarkRead(convoID: d.id)
-                dms.removeAll { $0.id == d.id }
-            } catch { failure = failure ?? error.localizedDescription }
+        let shownReactions = batch.lazy.compactMap { e -> ActivityItem? in
+            if case .reactions(let r) = e { return r } else { return nil }
+        }.first
+        let api = api
+        async let topicsFailure = topics.isEmpty ? nil : Self.attempt { try await api.newForYouRead(topics) }
+        async let mentionsFailure = mentionIDs.isEmpty ? nil : Self.attempt { try await api.activityReadIDs(mentionIDs) }
+        async let bounded = Self.readBounded(api: api, dms: shownDMs, reactions: shownReactions)
+        let (tf, mf, b) = await (topicsFailure, mentionsFailure, bounded)
+
+        if !topics.isEmpty, tf == nil {
+            let mids = Set(topics.map(\.mid))
+            rows.removeAll { mids.contains($0.mid) }
+            if let t = serverTotal { serverTotal = max(t - topics.count, 0) }
         }
-        if batch.contains(where: { if case .reactions = $0 { true } else { false } }) {
-            do {
-                try await api.activityReadReactions()
-                reactions = nil
-            } catch { failure = failure ?? error.localizedDescription }
+        if !mentionIDs.isEmpty, mf == nil {
+            mentions.removeAll { mentionIDs.contains($0.ids ?? "") }
         }
-        if let failure { actionError = failure }
-        return failure
+        apply(b)
+        for e in batch {
+            switch e {
+            case .topic(_, let ms):
+                if tf == nil { recordRead(e) }
+                if mf == nil { ms.forEach { recordRead(.mention($0)) } }
+            case .mention: if mf == nil { recordRead(e) }
+            case .dm(let d): if b.readDMs.contains(d.id) { recordRead(e) }
+            case .reactions: if b.reactionsRead { recordRead(e) }
+            }
+        }
+        guard let failure = tf ?? mf ?? b.failure else { return nil }
+        reportAction(failure)
+        return failure.localizedDescription
     }
 
     /// The page's Mark all read: topics up to the first page's snapshot, every unread
-    /// mention found, every DM listed, and the reaction roundup.
+    /// mention found, and every DM listed and the reaction roundup unless something
+    /// newer arrived since they showed. Each part is sent on its own: a part that fails
+    /// keeps its rows and sets `actionError`; the others are still cleared.
     func markAll() async {
         await flush()
         guard let snapshot else { return }
-        generation += 1                                  // drop any load still answering
-        loading = false
-        do {
-            try await api.newForYouReadAll(through: snapshot)
-            rows = []
-            cursor = nil
-            serverTotal = 0
-            let ids = mentions.compactMap(\.ids)
-            if !ids.isEmpty {
-                try await api.activityReadIDs(ids)
-                mentions = []
-            }
-            for d in dms {
-                try await api.dmMarkRead(convoID: d.id)
-                dms.removeAll { $0.id == d.id }
-            }
-            if reactions != nil {
-                try await api.activityReadReactions()
-                reactions = nil
-            }
-        } catch {
-            actionError = error.localizedDescription
+        let api = api
+        let shownMentions = mentions, shownDMs = dms, shownReactions = reactions
+        let ids = shownMentions.compactMap(\.ids)
+        async let topicsFailure = Self.attempt { try await api.newForYouReadAll(through: snapshot) }
+        async let mentionsFailure = ids.isEmpty ? nil : Self.attempt { try await api.activityReadIDs(ids) }
+        async let bounded = Self.readBounded(api: api, dms: shownDMs, reactions: shownReactions)
+        let (tf, mf, b) = await (topicsFailure, mentionsFailure, bounded)
+        if tf == nil { clearTopics() }
+        if mf == nil {
+            shownMentions.forEach { recordRead(.mention($0)) }
+            mentions.removeAll { m in shownMentions.contains { $0.id == m.id } }
         }
+        apply(b)
+        shownDMs.filter { b.readDMs.contains($0.id) }.forEach { recordRead(.dm($0)) }
+        if b.reactionsRead, let r = shownReactions { recordRead(.reactions(r)) }
+        markStamp += 1
+        if let failure = tf ?? mf ?? b.failure { reportAction(failure) }
     }
 
     /// The avatar menu's Mark everything as read: a fresh snapshot, then every topic up
     /// to it. (That menu clears the bell and DMs itself, with `mark_read`, then
-    /// re-reads the count.) Throws so the caller can say the New part failed.
+    /// re-reads the count.) Throws so the caller can say the topics part failed.
     func markEverything() async throws {
-        if let failed = await flush() {
-            actionError = nil                            // the caller reports it
-            throw DcampAPI.APIError(message: failed, code: "flush")
-        }
+        // Held marks go first; what they couldn't send, the read-all and the menu's
+        // `mark_read` cover, so a failure here isn't reported on its own.
+        if await flush() != nil { actionError = nil }
         let page = try await api.newForYou(limit: 1)
         guard let through = page.snapshot else {
             throw DcampAPI.APIError(message: T("Couldn't mark New as read."), code: "snapshot")
         }
         try await api.newForYouReadAll(through: through)
+        clearTopics()
+        markStamp += 1
+        // The menu's `mark_read` may leave the reaction roundup: clear it here too. If
+        // that fails, the row stays: it's still unread, and the topics did go.
+        if let r = reactions, (try? await api.activityReadReactions()) != nil {
+            recordRead(.reactions(r))
+            reactions = nil
+        }
+    }
+
+    /// Topics were read through a snapshot: the list empties, and any load still
+    /// answering is dropped.
+    private func clearTopics() {
+        rows.forEach { recordRead(.topic($0, mentions: [])) }
         generation += 1
+        loading = false
         rows = []
         cursor = nil
         serverTotal = 0
-        // Whether mark_read clears the reaction roundup isn't certain: clear it here too.
-        if reactions != nil {
-            try await api.activityReadReactions()
-            reactions = nil
-        }
+        topicsError = nil
     }
 
     /// The page went away (back to home, or into a topic): send held marks, then re-read the count.
     func leave() async {
         await flush()
         await refreshCount()
+    }
+
+    // MARK: - Sending
+
+    /// Run `send`, returning its error (nil on success).
+    private nonisolated static func attempt(_ send: @Sendable () async throws -> Void) async -> Error? {
+        do { try await send(); return nil } catch { return error }
+    }
+
+    /// What `readBounded` did: DMs read, rows that changed since they showed (they stay
+    /// unread and show the newer message), and the first error.
+    private struct Bounded {
+        var readDMs: Set<Int> = []
+        var newerDMs: [DMConversation] = []
+        var reactionsRead = false
+        var newerReactions: ActivityItem?
+        var failure: Error?
+    }
+
+    /// Read DMs and the reaction roundup only as far as their rows showed. Their reads
+    /// aren't bounded on the server (a DM reads through its newest message, `boosts=1`
+    /// clears every reaction), so the DM list and the bell are read again first: a DM
+    /// with a newer message, or a roundup with a newer reaction, is left unread and
+    /// comes back with the newer content. One already read needs nothing sent. If the
+    /// re-read fails, nothing of that part is sent.
+    private nonisolated static func readBounded(api: DcampAPI, dms shown: [DMConversation],
+                                                reactions shownReactions: ActivityItem?) async -> Bounded {
+        var out = Bounded()
+        if !shown.isEmpty {
+            do {
+                let now = try await api.dmConversations(offset: 0, limit: dmLimit).conversations
+                for d in shown {
+                    let current = now.first { $0.id == d.id }
+                    if let current, current.unreadCount == 0 { out.readDMs.insert(d.id); continue }
+                    if let current, (current.lastAt ?? 0) > (d.lastAt ?? 0) || (current.lastId ?? 0) > (d.lastId ?? 0) {
+                        out.newerDMs.append(current)
+                        continue
+                    }
+                    do {
+                        try await api.dmMarkRead(convoID: d.id)
+                        out.readDMs.insert(d.id)
+                    } catch { out.failure = out.failure ?? error }
+                }
+            } catch { out.failure = error }
+        }
+        if let shownReactions {
+            do {
+                let feed = try await api.activityFeed(limit: feedLimit)
+                if let current = feed.items.first(where: { $0.kind == "boostsum" && !$0.isRead }) {
+                    if (current.createdAt ?? 0) > (shownReactions.createdAt ?? 0) || current.moreCount > shownReactions.moreCount {
+                        out.newerReactions = current
+                    } else {
+                        try await api.activityReadReactions()
+                        out.reactionsRead = true
+                    }
+                } else {
+                    out.reactionsRead = true                // already read
+                }
+            } catch { out.failure = out.failure ?? error }
+        }
+        return out
+    }
+
+    /// Take `readBounded`'s answer into the list.
+    private func apply(_ b: Bounded) {
+        dms.removeAll { b.readDMs.contains($0.id) }
+        for d in b.newerDMs {
+            if let i = dms.firstIndex(where: { $0.id == d.id }) { dms[i] = d } else { dms.append(d) }
+        }
+        if b.reactionsRead { reactions = nil }
+        if let r = b.newerReactions { reactions = r }
     }
 }

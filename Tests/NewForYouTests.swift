@@ -63,6 +63,13 @@ final class NewForYouTests: XCTestCase {
         XCTAssertEqual(page.totalTopics, 0)
     }
 
+    func testAPageWithoutItemsIsEmpty() throws {
+        let json = #"{"ok":true,"total_topics":0,"snapshot":9,"next_cursor":null}"#
+        let page = try decoder().decode(NewForYouPage.self, from: Data(json.utf8))
+        XCTAssertTrue(page.items.isEmpty)
+        XCTAssertEqual(page.snapshot, 9)
+    }
+
     // MARK: - Form fields
 
     private func api() -> DcampAPI {

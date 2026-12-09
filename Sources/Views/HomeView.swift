@@ -73,8 +73,9 @@ struct ForumsHomeView: View {
     /// "Recent activity" button beside the summary bar (dcamp.js mountRecentActivity).
     var activityUnread = 0
     var openActivity: () -> Void = {}
-    /// Topics with unread posts (`new_for_you` total_topics), how to open the New
-    /// window, and how to re-read the count (on appear, so also on return from a topic).
+    /// New's count (topics with unread posts, plus mentions outside them, unread DMs and
+    /// new reactions), how to open the New page, and how to re-read the count (on
+    /// appear, so also on return from a topic).
     var newCount = 0
     var openNew: () -> Void = {}
     var refreshNew: () async -> Void = {}
