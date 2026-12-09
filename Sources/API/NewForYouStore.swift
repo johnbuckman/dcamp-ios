@@ -18,6 +18,8 @@ final class NewForYouStore {
     static let feedLimit = 200
     /// DM conversations searched for unread messages, most recent first.
     static let dmLimit = 50
+    /// How far `readBounded` looks for a DM that fell off the first page (the server caps a page at 100).
+    static let dmLookFurther = 100
 
     /// Loaded topic rows in the server's order (newest unread first), held ones included.
     private(set) var rows: [NewForYouItem] = []
@@ -547,11 +549,22 @@ final class NewForYouStore {
         var out = Bounded()
         if !shown.isEmpty {
             do {
-                let now = try await api.dmConversations(offset: 0, limit: dmLimit).conversations
+                var now = try await api.dmConversations(offset: 0, limit: dmLimit).conversations
+                // The list is newest first, so a shown DM that fell off it was passed by
+                // newer ones. Look further before marking, so a read never goes past
+                // what its row showed.
+                if shown.contains(where: { d in !now.contains { $0.id == d.id } }) {
+                    now = try await api.dmConversations(offset: 0, limit: dmLookFurther).conversations
+                }
                 for d in shown {
-                    let current = now.first { $0.id == d.id }
-                    if let current, current.unreadCount == 0 { out.readDMs.insert(d.id); continue }
-                    if let current, (current.lastAt ?? 0) > (d.lastAt ?? 0) || (current.lastId ?? 0) > (d.lastId ?? 0) {
+                    guard let current = now.first(where: { $0.id == d.id }) else {
+                        // Still not found: it can't be checked, so it isn't marked; the
+                        // row stays, unread, and the next load drops or refreshes it.
+                        out.newerDMs.append(d)
+                        continue
+                    }
+                    if current.unreadCount == 0 { out.readDMs.insert(d.id); continue }
+                    if (current.lastAt ?? 0) > (d.lastAt ?? 0) || (current.lastId ?? 0) > (d.lastId ?? 0) {
                         out.newerDMs.append(current)
                         continue
                     }

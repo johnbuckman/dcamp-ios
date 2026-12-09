@@ -40,6 +40,9 @@ struct ThreadDetailView: View {
     /// once per total, so a count the server never matches can't bring back a full read every 3 s.
     @State private var reloadedFor: String?
     @State private var reloadFailures = 0
+    /// Refreshes that found nothing shown and failed to load it, and ticks left to skip.
+    @State private var emptyFails = 0
+    @State private var emptyWait = 0
     @State private var showAll = false          // "Load all messages" pressed for this thread
     @State private var collapsedTotal: Int?     // real comment count while the server sent a collapsed window
     @State private var collapsedHead = 10       // how many of `comments` are the head (the rest is the tail)
@@ -86,7 +89,7 @@ struct ThreadDetailView: View {
     private var siblingIndex: Int? { router.threadSiblings.firstIndex(of: currentID) }
     private var prevSibling: Int? { guard let i = siblingIndex, i > 0 else { return nil }; return router.threadSiblings[i - 1] }
     private var nextSibling: Int? { guard let i = siblingIndex, i < router.threadSiblings.count - 1 else { return nil }; return router.threadSiblings[i + 1] }
-    private func goto(_ id: Int) { message = nil; comments = []; loadError = nil; resetCollapse(); reloadedFor = nil; reloadFailures = 0; currentID = id }
+    private func goto(_ id: Int) { message = nil; comments = []; loadError = nil; resetCollapse(); reloadedFor = nil; reloadFailures = 0; emptyFails = 0; emptyWait = 0; currentID = id }
     private func resetCollapse() { showAll = false; collapsedTotal = nil; collapsedHead = 10 }
     /// Comments the server left out of a collapsed thread (0 when uncollapsed).
     private var hiddenMiddle: Int { max(0, (collapsedTotal ?? 0) - comments.count) }
@@ -874,10 +877,16 @@ struct ThreadDetailView: View {
         #endif
         // Nothing shown: load it rather than poll (the opening task's retries have ended).
         // A failure that won't pass by itself waits for Try again.
+        // Failures back off like the opening retries: 3 s, then 6, 12… up to a minute.
         if message == nil {
-            if !loading, loadError == nil || loadErrorTransient { await load() }
+            if emptyWait > 0 { emptyWait -= 1; return }
+            if !loading, loadError == nil || loadErrorTransient {
+                await load()
+                if message == nil { emptyFails += 1; emptyWait = min(1 << min(emptyFails, 5), 20) - 1 }
+            }
             return
         }
+        emptyFails = 0; emptyWait = 0
         let revision = bookmarks.revision, requestedID = currentID
         let resp: MessageResponse
         do { resp = try await api.call("message", ThreadPoll.params(requestedID)) }
