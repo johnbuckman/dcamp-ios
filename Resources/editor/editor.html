@@ -49,6 +49,24 @@
   .dc-btn { padding: 8px 16px; border-radius: 8px; font: 600 calc(14rem / 17) -apple-system; cursor: pointer;
     border: 1px solid color-mix(in srgb, canvasText 20%, transparent); background: canvas; color: inherit; }
   .dc-btn-primary { background: #16a34a; border-color: #16a34a; color: #fff; }
+  /* Dark mode: trix.css is light-only (black icon images, near-black button text, light
+     borders, a white link dialog), so on the dark composer the toolbar was a row of empty
+     boxes. Invert the icon images; the injected buttons draw in the button's text colour. */
+  /* Dark surfaces use the app's colours (DcampTheme dcPanel #24201a, dcLine #332f28,
+     dcLineStrong #474137), not WebKit's black `canvas`, so the toolbar isn't a black band. */
+  @media (prefers-color-scheme: dark) {
+    trix-toolbar, .dc-color-pop, .dc-modal { background: #24201a; }
+    trix-toolbar { border-bottom-color: #332f28; }
+    trix-toolbar .trix-button { color: rgba(242, 239, 233, .8); border-bottom-color: #474137; }
+    trix-toolbar .trix-button:not(:first-child) { border-left-color: #474137; }
+    trix-toolbar .trix-button:disabled { color: rgba(242, 239, 233, .25); }
+    trix-toolbar .trix-button.trix-active { background: #1f4a33; color: #fff; }
+    trix-toolbar .trix-button-group { border-color: #474137; }
+    trix-toolbar .trix-button--icon::before { filter: invert(1); }
+    trix-toolbar .trix-dialog { background: #24201a; color: canvasText;
+      box-shadow: 0 .3em 1em rgba(0, 0, 0, .6); border-top-color: #474137; }
+    trix-toolbar .trix-input--dialog { background-color: #1a1712; color: canvasText; border-color: #474137; }
+  }
 </style>
 <form>
   <input id="content" type="hidden" name="content">

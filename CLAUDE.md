@@ -93,6 +93,11 @@ are in Claude's private memory / ask John — deliberately not in this repo.
    This was the real "SEND does nothing" bug (v1.8); error-surfacing didn't fix it because
    `onSend` was never reached.
 2. **`editor.html` needs `<meta charset="utf-8">`** or placeholders render mojibake ("Writeâ€¦").
+   **2b. `trix.css` is light-only** (black icon images, near-black button text, light borders, a white
+   link dialog): `editor.html`'s `prefers-color-scheme: dark` block inverts the icons and paints the
+   toolbar, dialog and popovers in the app's `dcPanel`/`dcLine` colours. Without it the dark-mode
+   toolbar is a row of empty black boxes. A new toolbar button or popover needs a dark rule there too.
+   Fixture UI tests show a composer only with `DCAMP_BOOKMARKS_CANPOST=1`.
 3. **`setBadgeCount` pops the notification permission prompt** when status is undetermined —
    `NotificationsStore.updateBadge()` guards on `.authorized`.
 4. **SwiftUI `@State` seeded from a parameter only initializes once.** The detail view kept

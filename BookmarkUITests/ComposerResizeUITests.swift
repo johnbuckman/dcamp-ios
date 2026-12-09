@@ -15,6 +15,7 @@ final class ComposerResizeUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["DCAMP_BOOKMARKS_TEST"] = "populated"
         app.launchEnvironment["DCAMP_BOOKMARKS_SCREEN"] = "thread"
+        app.launchEnvironment["DCAMP_BOOKMARKS_CANPOST"] = "1"   // else there's no composer to resize
         app.launchArguments = ["-dcamp.draft.thread:100", "<div>\(words)</div>"]
         XCUIDevice.shared.orientation = .portrait
         app.launch()
@@ -22,6 +23,7 @@ final class ComposerResizeUITests: XCTestCase {
         let subject = app.staticTexts["thread-subject"]
         XCTAssertTrue(subject.waitForExistence(timeout: 10))
         sleep(2)                                    // the editor loads and restores the draft
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 5), "the topic has a composer to resize")
         XCTAssertTrue(subject.isHittable, "opens at the top")
 
         XCUIDevice.shared.orientation = .landscapeLeft
