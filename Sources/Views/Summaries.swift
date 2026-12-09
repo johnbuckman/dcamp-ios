@@ -91,7 +91,11 @@ struct SummarizeBar<Extra: View>: View {
     @State private var mine: String?
     @State private var asOf: Int?
     @State private var shownWindow: Window?     // the window `html` belongs to
-    @State private var loading = false
+    /// The window a Summarize is building. The spinner shows only while that window is
+    /// picked: another window's cached summary isn't hidden behind it, and one build
+    /// ending doesn't stop another's spinner.
+    @State private var building: Window?
+    private var loading: Bool { building == window }
     @State private var probe: Task<Void, Never>?
 
     private var windowDays: Int {
@@ -228,13 +232,15 @@ struct SummarizeBar<Extra: View>: View {
     }
     private func reload() async {
         let w = window
-        loading = true; loadError = nil; defer { loading = false }
+        building = w; loadError = nil
+        defer { if building == w { building = nil } }
         do {
             let r = try await SummaryLoader.load(kind, days: windowDays)
+            // Another window was picked meanwhile: what's shown is that one's, not this.
+            guard w == window else { return }
             html = r.html; mine = r.mine; asOf = nil; shownWindow = w
         } catch {
             let message = await SummaryLoader.message(for: error, session: session)
-            // Another window was picked meanwhile: its summary isn't this one's to replace.
             guard w == window else { return }
             loadError = message
         }

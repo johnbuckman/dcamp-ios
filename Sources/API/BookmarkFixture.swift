@@ -187,6 +187,7 @@ actor BookmarkFixtureServer {
             return Data(#"{"ok":true,"hours":30,"first":false}"#.utf8)   // last visit 30 h ago → 2 days
         case "home_summary" where BookmarkFixture.summaryFails && params["peek"] == "0" && !summaryFailed:
             summaryFailed = true                     // the first summary build fails, Try again works
+            try await Task.sleep(for: .seconds(10))   // slowly, like an AI build: time to pick another window
             throw failure()
         case "home_summary":
             // A shared day summary already exists for the 2-day window only.

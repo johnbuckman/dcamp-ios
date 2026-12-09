@@ -52,7 +52,7 @@ final class HomeBarUITests: XCTestCase {
         let summarize = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Summarize"), object: go)
         XCTAssertEqual(XCTWaiter.wait(for: [summarize], timeout: 5), .completed, go.label)
         go.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["summary-error"].waitForExistence(timeout: 8), "the failure is shown, not an empty panel")
+        XCTAssertTrue(app.descendants(matching: .any)["summary-error"].waitForExistence(timeout: 16), "the failure is shown, not an empty panel")
         let retry = app.buttons["summary-retry"]
         XCTAssertTrue(retry.exists)
         retry.tap()
@@ -60,8 +60,8 @@ final class HomeBarUITests: XCTestCase {
         XCTAssertFalse(retry.exists)
     }
 
-    /// An error belongs to its window: picking another window (with a cached summary)
-    /// shows that summary, not the old error.
+    /// An error belongs to its window: a build that fails after another window (with a
+    /// cached summary) was picked leaves that summary showing.
     func testAFailedSummaryGoesWhenAnotherWindowIsPicked() {
         let app = launchHome(summaryFails: true)
         let window = app.buttons["summary-window"]
@@ -72,14 +72,16 @@ final class HomeBarUITests: XCTestCase {
         let go = app.buttons["summary-go"]
         let summarize = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Summarize"), object: go)
         XCTAssertEqual(XCTWaiter.wait(for: [summarize], timeout: 5), .completed, go.label)
-        go.tap()
-        let error = app.descendants(matching: .any)["summary-error"]
-        XCTAssertTrue(error.waitForExistence(timeout: 8))
+        go.tap()                                         // the 7-day build fails after 10 s
         window.tap()
         XCTAssertTrue(app.buttons["past 2 days"].waitForExistence(timeout: 5))
         app.buttons["past 2 days"].tap()                 // cached: shown at once
-        XCTAssertTrue(app.staticTexts["Fixture summary of the last two days."].waitForExistence(timeout: 8))
-        XCTAssertFalse(error.exists, "the 7-day error went with its window")
+        let summary = app.staticTexts["Fixture summary of the last two days."]
+        XCTAssertTrue(summary.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["Summarizing…"].exists, "not behind the 7-day build's spinner")
+        let error = app.descendants(matching: .any)["summary-error"]
+        XCTAssertFalse(error.waitForExistence(timeout: 10), "the 7-day failure isn't shown over the 2-day summary")
+        XCTAssertTrue(summary.exists)
     }
 
 }

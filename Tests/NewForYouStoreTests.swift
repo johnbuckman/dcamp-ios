@@ -504,6 +504,32 @@ final class NewForYouStoreTests: XCTestCase {
         XCTAssertFalse(s.visibleEntries.contains { $0.id == NewForYouEntry.topic(row, mentions: []).id })
     }
 
+    /// Marks landing on the redo too (marking rows one by one) don't keep it going: one
+    /// redo, then the page applies.
+    func testARefreshRedoesOnlyOnceForMarks() async throws {
+        let (s, server) = store(latency: .milliseconds(50))
+        await server.setListLatency(.milliseconds(400))            // marks land well inside a read
+        await s.load()
+        let (a, b) = (s.rows[0], s.rows[1])
+        s.mark(a)
+        let before = await server.requests
+        func reads() async -> Int { (await server.requests)["new_for_you", default: 0] - before["new_for_you", default: 0] }
+        let first = Task { await s.flush() }
+        try await Task.sleep(for: .milliseconds(10))               // its batch is taken
+        let refresh = Task { await s.refreshInPlace() }            // the mark lands mid-read
+        for _ in 0..<200 where await reads() < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        let started = await reads()
+        XCTAssertEqual(started, 2, "the redo started")
+        s.mark(b)
+        let second = Task { await s.flush() }                      // lands mid-redo
+        _ = await (first.value, second.value)
+        await refresh.value
+        let after = await server.requests
+        XCTAssertEqual(after["new_for_you", default: 0] - before["new_for_you", default: 0], 2, "one read, one redo")
+        XCTAssertNil(s.topicsError)
+        XCTAssertEqual(s.count, 34, "the page applied, both marked rows left out")
+    }
+
     /// After Mark everything the mention and DM rows go too, not only the count.
     func testAfterMarkEverythingReReadsMentionsAndDMs() async throws {
         let (s, server) = store()
