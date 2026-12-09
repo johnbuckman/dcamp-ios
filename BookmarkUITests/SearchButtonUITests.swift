@@ -109,4 +109,27 @@ final class SearchButtonUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Results (3)"].waitForExistence(timeout: 5), "both forums + chat")
     }
 
+    /// Filters that hide every result say so in the results' place ("Results (0)", as the web
+    /// says "Results: 0"), and the filters above don't move.
+    func testFiltersThatHideEverythingSayResultsZero() {
+        let app = launch(screen: "search")
+        let field = app.searchFields["Search messages, comments, chat, your DMs…"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("espresso\n")   // Search puts the keyboard away
+        XCTAssertTrue(app.staticTexts["Results (3)"].waitForExistence(timeout: 8))
+        app.buttons["search-forum-2"].tap()      // Problems: Third member's comment + the chat line
+        XCTAssertTrue(app.staticTexts["Results (2)"].waitForExistence(timeout: 5))
+        let other = app.buttons["search-person--6"]   // Other member posted only in General Forum
+        for _ in 0..<5 where !other.isHittable || other.frame.maxY > field.frame.minY - 20 {
+            app.collectionViews.firstMatch.swipeUp(velocity: .slow)
+        }
+        let y = other.frame.minY
+        other.tap()
+        XCTAssertTrue(app.staticTexts["Results (0)"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["search-filtered-out"].exists)
+        XCTAssertEqual(other.frame.minY, y, accuracy: 1, "the people list doesn't move")
+        XCTAssertTrue(other.isSelected)
+    }
+
 }

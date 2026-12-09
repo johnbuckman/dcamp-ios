@@ -47,7 +47,7 @@ final class SearchControlsTests: XCTestCase {
         XCTAssertTrue(ok(hit(5, forum: 1), [1, 2], [], false), "several forums")
         XCTAssertTrue(ok(hit(5, forum: 0), [2], [], false), "chat/DM has no forum: always passes")
         XCTAssertTrue(ok(hit(5, forum: nil), [2], [], false))
-        XCTAssertFalse(ok(hit(5, forum: 1), [], [5], true), "experts only ignores picked authors")
+        XCTAssertFalse(ok(hit(5, forum: 1), [], [5], true), "experts only: a non-expert is out even if picked")
         XCTAssertTrue(ok(hit(3, forum: 1), [], [5], true))
     }
 

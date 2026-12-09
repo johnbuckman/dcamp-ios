@@ -78,7 +78,7 @@ struct SearchView: View {
                 Section { emptyState.frame(maxWidth: .infinity) }
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
-            if !response.people.isEmpty {
+            if !response.people.isEmpty && !response.results.isEmpty {
                 postedBySection
             }
             if !visibleResults.isEmpty || filteredOut {
@@ -87,7 +87,7 @@ struct SearchView: View {
                         Button { open(hit) } label: { SearchHitRow(hit: hit, terms: queryTerms) }
                     }
                     if filteredOut {
-                        Text(T("No matches.")).foregroundStyle(Color.dcMuted)
+                        Text(T("No matches.")).dcFont(size: 15).foregroundStyle(Color.dcMuted)
                             .accessibilityIdentifier("search-filtered-out")
                     }
                 }
@@ -139,7 +139,7 @@ struct SearchView: View {
           VStack(spacing: 0) {
             PostedByRow(selected: selectedPeople.isEmpty && !expertsOnly, id: "search-people-all",
                         onTap: { selectedPeople = []; expertsOnly = false }) {
-                Text(T("Everyone")).foregroundStyle(Color.dcInk)
+                Text(T("Everyone")).dcFont(size: 15).foregroundStyle(Color.dcInk)
             }
             ForEach(showAllPeople ? people : Array(people.prefix(peopleCap))) { person in
                 Divider()
@@ -147,7 +147,7 @@ struct SearchView: View {
                             onAvatar: { router.personID = person.id }, avatar: person,
                             onTap: { togglePerson(person.id) }) {
                     HStack(spacing: 10) {
-                        Text(person.name).foregroundStyle(Color.dcInk).lineLimit(1)
+                        Text(person.name).dcFont(size: 15).foregroundStyle(Color.dcInk).lineLimit(1)
                         // one-line row: keep the badge on one line, truncate the name
                         // (MachineBadge wraps only inside AuthorLine's FlowLayout)
                         MachineBadge(person: person).lineLimit(1).fixedSize()
@@ -517,11 +517,12 @@ private struct PostedByRow<Label: View>: View {
         HStack(spacing: 0) {
             if let avatar, let onAvatar {
                 Button(action: onAvatar) {
-                    Avatar(person: avatar, size: 32).frame(maxHeight: .infinity).contentShape(Rectangle())
+                    Avatar(person: avatar, size: 32).frame(minWidth: 44, maxHeight: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel(T("View profile"))
-                .padding(.trailing, 10)
+                .accessibilityLabel(T("View profile") + ", " + avatar.name)
+                .padding(.trailing, 4)
             }
             // The row has no padding of its own: the button fills it top to bottom, so clicks
             // above or below the name count too.
