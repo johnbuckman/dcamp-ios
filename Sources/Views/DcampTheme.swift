@@ -64,34 +64,51 @@ enum TextSizePreference: String, CaseIterable, Identifiable {
         case .extraExtraLarge: return .accessibility1
         }
     }
+
+    static let key = "dcamp_text_size"
+    static var saved: TextSizePreference {
+        UserDefaults.standard.string(forKey: key).flatMap(TextSizePreference.init(rawValue:)) ?? .system
+    }
+
+    /// The Mac's multiplier for the same choice. Dynamic Type overrides don't resize Catalyst
+    /// text, so the Mac scales the app's text directly (`dcTextScale`), by the ratio of the
+    /// iOS body size at that Dynamic Type size to the standard 17 pt (15, 19, 23, 28 pt).
+    var macScale: Double {
+        switch self {
+        case .system, .standard: return 1
+        case .small: return 15.0 / 17
+        case .large: return 19.0 / 17
+        case .extraLarge: return 23.0 / 17
+        case .extraExtraLarge: return 28.0 / 17
+        }
+    }
+
+    /// The choices offered on the Mac, smallest first. Standard is left out: with no
+    /// system Text Size to follow there, it would look exactly like Default.
+    static let macChoices: [TextSizePreference] = [.small, .system, .large, .extraLarge, .extraExtraLarge]
+    private var macIndex: Int { Self.macChoices.firstIndex(of: self == .standard ? .system : self) ?? 1 }
+    var bigger: TextSizePreference? { macIndex + 1 < Self.macChoices.count ? Self.macChoices[macIndex + 1] : nil }
+    var smaller: TextSizePreference? { macIndex > 0 ? Self.macChoices[macIndex - 1] : nil }
 }
 
-/// The Mac's text size: Dynamic Type overrides don't resize Catalyst text, so View ▸
-/// Bigger / Smaller / Default Font Size (⌘+ ⌘− ⌘0, like Terminal) scale the app's text
-/// directly (`dcTextScale`). Saved on this Mac only.
-enum MacTextSize {
-    static let key = "dcamp_mac_text_scale"
-    static let steps: [Double] = [0.8, 0.9, 1, 1.1, 1.2, 1.35, 1.5, 1.75, 2]
-    static func bigger(_ s: Double) -> Double? { steps.first { $0 > s + 0.001 } }
-    static func smaller(_ s: Double) -> Double? { steps.last { $0 < s - 0.001 } }
-}
-
-/// View ▸ Default Font Size / Bigger / Smaller. (⌘= also means Bigger: a hidden key
-/// command in AppDelegate's `buildMenu`, as a US keyboard needs ⇧ to type +.)
+/// View ▸ Default Font Size / Bigger / Smaller (⌘0 ⌘+ ⌘−, as in Safari and Mail): shortcuts
+/// for My settings → Text size, stepping through the same choices. (⌘= also means Bigger:
+/// a hidden key command in AppDelegate's `buildMenu`, as a US keyboard needs ⇧ to type +.)
 struct MacTextSizeCommands: View {
-    @AppStorage(MacTextSize.key) private var scale = 1.0
+    @AppStorage(TextSizePreference.key) private var raw = TextSizePreference.system.rawValue
+    private var size: TextSizePreference { TextSizePreference(rawValue: raw) ?? .system }
 
     var body: some View {
         Divider()
-        Button(T("Default Font Size")) { scale = 1 }
+        Button(T("Default Font Size")) { raw = TextSizePreference.system.rawValue }
             .keyboardShortcut("0", modifiers: .command)
-            .disabled(scale == 1)
-        Button(T("Bigger")) { if let s = MacTextSize.bigger(scale) { scale = s } }
+            .disabled(size.macScale == 1)
+        Button(T("Bigger")) { if let s = size.bigger { raw = s.rawValue } }
             .keyboardShortcut("+", modifiers: .command)
-            .disabled(MacTextSize.bigger(scale) == nil)
-        Button(T("Smaller")) { if let s = MacTextSize.smaller(scale) { scale = s } }
+            .disabled(size.bigger == nil)
+        Button(T("Smaller")) { if let s = size.smaller { raw = s.rawValue } }
             .keyboardShortcut("-", modifiers: .command)
-            .disabled(MacTextSize.smaller(scale) == nil)
+            .disabled(size.smaller == nil)
         Divider()
     }
 }
@@ -110,18 +127,16 @@ struct DCTextSizePreference: ViewModifier {
     // already contain our override (or a presentation-time snapshot of it).
     @State private var systemSize = DynamicTypeSize(UIApplication.shared.preferredContentSizeCategory) ?? .large
     @AppStorage private var preferenceRaw: String
-    @AppStorage private var macScale: Double
 
     init(store: UserDefaults = .standard) {
         _preferenceRaw = AppStorage(wrappedValue: TextSizePreference.system.rawValue,
-                                    "dcamp_text_size", store: store)
-        _macScale = AppStorage(wrappedValue: 1, MacTextSize.key, store: store)
+                                    TextSizePreference.key, store: store)
     }
 
     func body(content: Content) -> some View {
         #if targetEnvironment(macCatalyst)
-        // Clamped: a hand-edited default outside the menu's steps can't hide or blow up the text.
-        let scale = CGFloat(min(max(macScale, MacTextSize.steps.first!), MacTextSize.steps.last!))
+        // My settings → Text size (or the View menu), as a multiplier.
+        let scale = CGFloat((TextSizePreference(rawValue: preferenceRaw) ?? .system).macScale)
         content
             .environment(\.dcTextScale, scale)
             // Text with no font of its own (list rows, buttons, pickers) scales too. Only

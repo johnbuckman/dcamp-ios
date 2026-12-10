@@ -21,9 +21,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
     }
 
     @objc func dcTextBigger(_ sender: Any?) {
-        let defaults = UserDefaults.standard
-        let now = defaults.object(forKey: MacTextSize.key) as? Double ?? 1
-        if let next = MacTextSize.bigger(now) { defaults.set(next, forKey: MacTextSize.key) }
+        if let next = TextSizePreference.saved.bigger {
+            UserDefaults.standard.set(next.rawValue, forKey: TextSizePreference.key)
+        }
     }
     #endif
 

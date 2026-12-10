@@ -312,17 +312,20 @@ struct SettingsView: View {
 
 /// The preference is saved on this device and applies immediately to the whole app.
 struct TextSizeSettingsSection: View {
-    @AppStorage("dcamp_text_size") private var preferenceRaw = TextSizePreference.system.rawValue
+    @AppStorage(TextSizePreference.key) private var preferenceRaw = TextSizePreference.system.rawValue
+
+    private var choices: [TextSizePreference] {
+        #if targetEnvironment(macCatalyst)
+        TextSizePreference.macChoices
+        #else
+        TextSizePreference.allCases
+        #endif
+    }
 
     var body: some View {
-        #if targetEnvironment(macCatalyst)
-        // Dynamic Type overrides do not resize Catalyst text. Do not offer a
-        // control that saves a choice without changing the displayed text.
-        EmptyView()
-        #else
         Section {
             Picker(T("Text size"), selection: $preferenceRaw) {
-                ForEach(TextSizePreference.allCases) { size in
+                ForEach(choices) { size in
                     Text(label(size)).tag(size.rawValue)
                 }
             }
@@ -338,14 +341,21 @@ struct TextSizeSettingsSection: View {
         } header: {
             Text(T("Text size"))
         } footer: {
+            #if targetEnvironment(macCatalyst)
+            Text(T("Also in the View menu: Bigger (⌘+), Smaller (⌘−) and Default Font Size (⌘0). Applies only to this app on this Mac."))
+            #else
             Text(T("Follow iOS uses your system Text Size setting. A custom size applies only to this app on this device."))
+            #endif
         }
-        #endif
     }
 
     private func label(_ size: TextSizePreference) -> String {
         switch size {
+        #if targetEnvironment(macCatalyst)
+        case .system: return T("Default")
+        #else
         case .system: return T("Follow iOS")
+        #endif
         case .small: return T("Small")
         case .standard: return T("Standard")
         case .large: return T("Large")
