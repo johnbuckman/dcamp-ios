@@ -252,6 +252,10 @@ actor BookmarkFixtureServer {
             let unread = mode != "activity-caught-up" && mode != "activity-then-fail"
                 ? ##"{"kind":"mention","subject":"Unread fixture mention","route":"#/message/100","created_at":\##(now - 600),"read":0,"ids":"901","actor":{"id":-6,"name":"Other member"}},"## : ""
             return Data(##"{"ok":true,"unread":"\##(unread.isEmpty ? 0 : 1)","items":[\##(unread){"kind":"comment_own","subject":"Read fixture reply","route":"#/message/100?c=12","created_at":"\##(now - 86400)","read":"1","more":"2","ids":902,"actor":{"id":-6,"name":"Other member"}},{"kind":"dm","subject":"Read fixture message","route":"#/pings/7","created_at":\##(now - 172800),"read":1,"ids":"903"},"not a row"]}"##.utf8)
+        case "search" where params["q"] == "espresso":
+            // Several authors in two forums plus a chat line (no forum): the author and
+            // forum filters, as on the web.
+            return Data(##"{"ok":true,"results":[{"type":"message","id":100,"title":"Espresso basics","snippet":"espresso one","link":"#/message/100","created_at":1790000300,"score":3,"forum":"General Forum","forum_id":1,"author":{"id":-6,"name":"Other member"}},{"type":"comment","id":12,"title":"Espresso basics","snippet":"espresso two","link":"#/message/100?c=12","created_at":1790000200,"score":2,"forum":"Problems","forum_id":2,"author":{"id":-7,"name":"Third member"}},{"type":"chat","id":9,"title":"Chat Room","snippet":"espresso three","link":"#/chat?line=9","created_at":1790000100,"score":1,"forum_id":0,"author":{"id":-7,"name":"Third member"}}],"people":[{"id":-6,"name":"Other member"},{"id":-7,"name":"Third member"}],"forums":[{"id":1,"name":"General Forum"},{"id":2,"name":"Problems"}],"experts":[]}"##.utf8)
         case "search":
             // One DM hit, in the server's real shape: type "ping", linked to its message.
             return Data(##"{"ok":true,"results":[{"type":"ping","id":5,"title":"Other member","snippet":"DM 5: conversation history.","link":"#/pings/7?m=5","created_at":1790000300,"score":1}],"people":[],"forums":[],"experts":[]}"##.utf8)

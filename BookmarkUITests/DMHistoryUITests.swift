@@ -55,7 +55,7 @@ final class DMHistoryUITests: XCTestCase {
         // Regression: the server's DM hit type is "ping", which the app didn't know,
         // so tapping the result did nothing.
         let app = launch(screen: "search")
-        let field = app.searchFields["Search dcamp"]
+        let field = app.searchFields["Search messages, comments, chat, your DMs…"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
         field.typeText("history")
