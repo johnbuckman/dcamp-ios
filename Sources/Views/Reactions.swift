@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Reaction (boost) row: existing emoji reactions with counts + an add button.
+/// Reaction (boost) row: the emoji people left (one per person) + an add button.
 /// Tapping an existing one toggles the viewer's reaction; "+" opens the picker.
 /// `onChange` should re-fetch the parent so counts refresh.
 struct BoostBar: View {
@@ -17,33 +17,51 @@ struct BoostBar: View {
         // pill into one line, so text notes wrapped a character per line and emoji clipped.
         FlowLayout(hSpacing: 6, vSpacing: 6) {
             ForEach(boosts.list) { b in
+                // A reaction people left is plain emoji, shown once per person (two hearts
+                // = ❤️❤️), not a pill with a count: a pill reads as a button (John,
+                // 2026-12-10; the web and Android match). Only the add button is boxed.
                 Button { toggle(b.content) } label: {
                     HStack(spacing: 3) {
                         // Text notes (server caps them at 40 chars) are 12pt bold like the
-                        // web's `.boost.text`; one line, tail-truncated if wider than the cap.
-                        Text(b.display)
-                            .dcFont(size: b.isText ? 12 : 14, weight: b.isText ? .bold : .regular)
+                        // web's `.boost.text`, shown once with "×N"; one line, tail-truncated.
+                        Text(b.isText ? b.display : Self.run(b.display, b.count))
+                            .dcFont(size: b.isText ? 12 : 15, weight: b.isText ? .bold : .regular)
                             .lineLimit(1).truncationMode(.tail)
                             .frame(maxWidth: 220)
-                        // Web always renders the count (<span class="n">) — show it even at 1.
-                        Text("\(b.count)").dcFont(size: 12, weight: .semibold).foregroundStyle(Color.dcInkSoft)
+                        if let extra = Self.extra(b) {
+                            Text(extra).dcFont(size: 12, weight: .semibold).foregroundStyle(Color.dcInkSoft)
+                        }
                     }
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(b.content == boosts.mine ? Color.dcAccent.opacity(0.15) : Color.dcPanel, in: Capsule())
-                    .overlay(Capsule().stroke(b.content == boosts.mine ? Color.dcAccent.opacity(0.5) : Color.dcLineStrong, lineWidth: 1))
+                    .padding(.horizontal, 2).padding(.vertical, 3)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("\(b.display), \(b.count)")
+                .accessibilityAddTraits(b.content == boosts.mine ? .isSelected : [])
             }
             Button { picking = true } label: {
-                Image(systemName: "face.smiling").dcFont(size: 13)
+                Text("😊+").dcFont(size: 13, weight: .bold)
                     .foregroundStyle(Color.dcMuted)
-                    .padding(5)
-                    .background(Color.dcPanel, in: Circle())
-                    .overlay(Circle().stroke(Color.dcLineStrong, lineWidth: 1))
+                    .padding(.horizontal, 9).padding(.vertical, 3)
+                    .background(Color.dcPanel, in: Capsule())
+                    .overlay(Capsule().stroke(Color.dcLineStrong, lineWidth: 1))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(T("Add a reaction"))
             .modifier(PickerPopover(isPresented: $picking) { emoji in picking = false; toggle(emoji) })
         }
+    }
+
+    /// At most this many copies of one emoji; the rest is "+N", as on the web.
+    static let runMax = 8
+    static func run(_ glyph: String, _ count: Int) -> String {
+        String(repeating: glyph, count: min(max(count, 1), runMax))
+    }
+    /// The small grey note after a reaction: "×N" for a text note several people left,
+    /// "+N" past `runMax` copies of an emoji, else nothing.
+    static func extra(_ b: Boost) -> String? {
+        if b.isText { return b.count > 1 ? "×\(b.count)" : nil }
+        return b.count > runMax ? "+\(b.count - runMax)" : nil
     }
 
     /// Anchored popover (like the web's pickEmoji), NOT a sheet — on Mac Catalyst the
@@ -78,7 +96,7 @@ struct BoostBar: View {
 
 private extension Boost {
     /// A short text note rather than an emoji — same test as the web's `isTextBoost`.
-    var isText: Bool { !content.hasPrefix("fa:") && content.contains(where: { $0.isASCII && ($0.isLetter || $0.isNumber) }) }
+    var isText: Bool { !content.hasPrefix("fa:") && display.contains(where: { $0.isASCII && ($0.isLetter || $0.isNumber) }) }
 }
 
 /// Emoji reaction picker — mirrors the web's designed picker (`pickEmoji`): a search

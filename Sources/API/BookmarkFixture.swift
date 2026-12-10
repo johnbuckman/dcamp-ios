@@ -165,6 +165,10 @@ actor BookmarkFixtureServer {
                 // has, so a whole-topic view always looks like it's missing one.
                 collapsed: collapsed ? 1 : 0,
                 total: collapsed && BookmarkFixture.mode == "thread-total-mismatch" ? count + 1 : count, head: 5, tail: 5)
+            // Reactions on the post: two hearts, eleven thumbs (past the 8-copy cap) and a
+            // text note two people left, so the reaction row's look can be checked offline.
+            resp.message.boosts = Boosts(list: [Boost(content: "&#10084;&#65039;", count: 2), Boost(content: "&#128077;", count: 11),
+                                                 Boost(content: "Great tip", count: 2)], mine: "&#128077;")
             resp.following = FlexFlag(following[mid] ?? true)
             resp.muted = FlexFlag(muted[mid] ?? false)
             return try encoder.encode(resp)
