@@ -635,6 +635,11 @@ final class DMThreadStore {
     private var convoID = 0
     private let api = DcampAPI.shared
     private let realtime: RealtimeService = PollingRealtime()
+    /// The thread's `mark` (time of its latest edit/delete) already applied. A refresh
+    /// only replaces the newest window, so when the mark moves, the history paged in
+    /// above it is brought up to date through dm_changes.
+    private var knownMark = 0
+    private var changesTask: Task<Void, Never>?
 
     func start(convoID: Int) async {
         // Coming back to this conversation (a pushed screen popped, the app came
@@ -643,7 +648,7 @@ final class DMThreadStore {
         self.convoID = convoID
         do {
             let t = try await api.dmThread(convoID: convoID)
-            if returning { apply(t) } else { thread = t; hasOlder = (t.hasMore ?? 0) != 0 }
+            if returning { apply(t) } else { thread = t; hasOlder = (t.hasMore ?? 0) != 0; knownMark = t.mark ?? 0 }
             loadError = nil
         } catch {
             if thread.messages.isEmpty { loadError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription }
@@ -688,6 +693,45 @@ final class DMThreadStore {
         thread = window
         thread.messages = merged.messages
         followStreaming()
+        if let m = window.mark, m > knownMark { pullChanges() }
+    }
+
+    /// Apply the edits and deletes made since `knownMark` to every loaded message.
+    private func pullChanges() {
+        guard changesTask == nil else { return }
+        let since = knownMark, convo = convoID
+        changesTask = Task { [weak self] in
+            defer { self?.changesTask = nil }
+            guard let self, let c = try? await self.api.dmChanges(convoID: convo, since: since),
+                  self.convoID == convo else { return }
+            self.apply(changes: c)
+        }
+    }
+    func apply(changes c: DMChanges) {
+        if let m = c.mark, m > knownMark { knownMark = m }
+        let gone = Set(c.deleted)
+        if !gone.isEmpty { thread.messages.removeAll { gone.contains($0.id) } }
+        for e in c.edited {
+            guard let i = thread.messages.firstIndex(where: { $0.id == e.id }) else { continue }
+            thread.messages[i].body = e.body
+            thread.messages[i].editedAt = e.editedAt
+            thread.messages[i].lang = e.lang
+            thread.messages[i].bodyTr = e.bodyTr
+        }
+    }
+
+    /// Your edit was saved: show it now (the next refresh would too).
+    func edited() async {
+        await reload()
+        if let c = try? await api.dmChanges(convoID: convoID, since: knownMark) { apply(changes: c) }
+    }
+    var actionError: String?
+    func delete(_ id: Int) async {
+        do {
+            try await api.dmDelete(id: id)
+            thread.messages.removeAll { $0.id == id }
+            await reload()
+        } catch { actionError = DMListView.message(error) }
     }
 
     /// The loaded messages before the new window, then the window (server order; ids
@@ -747,6 +791,8 @@ struct DMThreadView: View {
     @State private var holdingPlace = false  // a page is landing above: ignore "at the top" until the reader is put back
     @State private var showInvite = false
     @State private var removing: Person?      // asked to confirm (dcamp.js "Remove <name>?")
+    @State private var editingDM: DMMessage?
+    @State private var deletingDM: DMMessage? // asked to confirm first
     @State private var didInitialScroll = false
     // Owned as @State so it survives the 6s poll re-renders (see ChatView) — else a
     // fresh ComposerModel per render has a nil webView and Send reads empty → no-op.
@@ -758,6 +804,42 @@ struct DMThreadView: View {
     private func quote(_ m: DMMessage) {
         let shown = (m.bodyTr?.isEmpty == false) ? m.bodyTr! : m.html
         composerModel.insertQuote(QuoteHTML.make(shown, aid: m.sender?.id, aname: m.sender?.name, src: nil))
+    }
+
+    /// Edit / Delete: your own messages (admins: anyone's), never a bot's reply or one
+    /// still being written: the web's rule (dcamp.js dmNode), and the server's.
+    private func canChange(_ m: DMMessage) -> Bool {
+        session.canPost && (m.isMine || session.isAdmin) && (m.streaming ?? 0) == 0 && m.sender?.bot != true
+    }
+    /// The web's clean DM link: /dcamp/dm/<viewer>/<conversation>?m=<message>.
+    private func copyDMLink(_ m: DMMessage) {
+        let viewer = session.me?.id ?? 0
+        UIPasteboard.general.string = "\(AppConfig.assetBase)/dcamp/dm/\(viewer)/\(convoID)?m=\(m.id)"
+    }
+    /// One message: its bubble, the ⋯ menu beside it, and the same actions on long-press.
+    /// (Its own function: inline, it made DMThreadView.body too big to type-check.)
+    private func dmRow(_ m: DMMessage) -> some View {
+        DMBubble(message: m, showSender: store.thread.members.count > 2) {
+            Menu { dmActions(m) } label: {   // full-size tap target (see ChatView)
+                Image(systemName: "ellipsis").foregroundStyle(Color.dcMuted.opacity(0.7))
+                    .frame(minWidth: 32, minHeight: 32).contentShape(Rectangle())
+            }
+            .fixedSize()
+            .accessibilityLabel(T("Actions"))
+            .accessibilityIdentifier("dm-menu-\(m.id)")
+        }
+        .contextMenu { dmActions(m) }
+    }
+    /// The same actions on long-press (contextMenu) and in the ⋯ menu beside the bubble.
+    @ViewBuilder private func dmActions(_ m: DMMessage) -> some View {
+        if session.canPost {
+            Button { quote(m) } label: { Label(T("Quote & reply"), systemImage: "quote.opening") }
+        }
+        Button { copyDMLink(m) } label: { Label(T("Link to this"), systemImage: "link") }
+        if canChange(m) {
+            Button { editingDM = m } label: { Label(T("Edit"), systemImage: "pencil") }
+            Button(role: .destructive) { deletingDM = m } label: { Label(T("Delete"), systemImage: "trash") }
+        }
     }
 
     var body: some View {
@@ -782,12 +864,7 @@ struct DMThreadView: View {
                             .buttonStyle(.plain).foregroundStyle(Color.dcAccentInk).padding(.vertical, 4)
                         }
                         ForEach(store.thread.messages) { m in
-                            DMBubble(message: m, showSender: store.thread.members.count > 2)
-                                .contextMenu {
-                                    if sessionStore.canPost {
-                                        Button { quote(m) } label: { Label(T("Quote & reply"), systemImage: "quote.opening") }
-                                    }
-                                }
+                            dmRow(m)
                                 .background(flashID == m.id ? Color.dcAccent.opacity(0.15) : .clear,
                                             in: RoundedRectangle(cornerRadius: 14))
                                 .animation(.easeOut(duration: 0.6), value: flashID)
@@ -931,6 +1008,7 @@ struct DMThreadView: View {
                 .accessibilityIdentifier("dm-people-menu")
             } }
         }
+        .modifier(DMEditDelete(store: store, editing: $editingDM, deleting: $deletingDM))
         .rootSheet(isPresented: $showInvite) {
             NewDMView(inviteTo: convoID) { _ in Task { await store.reload() } }
         }
@@ -951,6 +1029,28 @@ struct DMThreadView: View {
         }
         .onDisappear { store.stop() }
         .errorAlert(T("Something went wrong"), message: $actionError)
+    }
+}
+
+/// The Edit sheet, the Delete confirmation and their error, for DMThreadView (kept
+/// out of its body, which is at the type checker's limit).
+private struct DMEditDelete: ViewModifier {
+    let store: DMThreadStore
+    @Binding var editing: DMMessage?
+    @Binding var deleting: DMMessage?
+
+    func body(content: Content) -> some View {
+        content
+            .rootSheet(item: $editing) { m in
+                ComposeView(mode: .editDM(message: m)) { _ in Task { await store.edited() } }
+            }
+            .confirmationDialog(T("Delete this message? It will be removed for everyone in this conversation."),
+                                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                                titleVisibility: .visible, presenting: deleting) { m in
+                Button(T("Delete"), role: .destructive) { Task { await store.delete(m.id) } }
+                Button(T("Cancel"), role: .cancel) {}
+            }
+            .errorAlert(T("Something went wrong"), message: Bindable(store).actionError)
     }
 }
 
@@ -1012,9 +1112,15 @@ private struct DMBottomEdgeKey: PreferenceKey {
 
 /// iMessage-style DM bubble (own = blue/right, others = grey/left), matching the
 /// dcamp web DM thread.
-struct DMBubble: View {
+struct DMBubble<Accessory: View>: View {
     let message: DMMessage
     var showSender: Bool = false          // group conversations (>2 people)
+    /// Beside the bubble, on the side away from the avatar (the ⋯ menu).
+    let accessory: Accessory
+
+    init(message: DMMessage, showSender: Bool = false, @ViewBuilder accessory: () -> Accessory) {
+        self.message = message; self.showSender = showSender; self.accessory = accessory()
+    }
 
     // Bigger avatars where there's room (iPad / Mac Catalyst = .pad idiom); keep the
     // compact size on iPhone, where screen width is limited.
@@ -1024,11 +1130,13 @@ struct DMBubble: View {
         HStack(alignment: .bottom, spacing: 8) {
             if message.isMine {
                 Spacer(minLength: 44)
+                accessory
                 bubble
                 Avatar(person: message.sender, size: avatarSize, tappable: true)
             } else {
                 Avatar(person: message.sender, size: avatarSize, tappable: true)
                 bubble
+                accessory
                 Spacer(minLength: 44)
             }
         }
@@ -1048,7 +1156,7 @@ struct DMBubble: View {
             if (message.streaming ?? 0) != 0 {
                 StreamingCaret().foregroundStyle(message.isMine ? Color.white : Color.dcInk)
             }
-            Text(RelativeTime.string(message.createdAt))
+            Text(RelativeTime.string(message.createdAt) + (message.isEdited ? " · " + T("edited") : ""))
                 .dcFont(size: 11)
                 .foregroundStyle(message.isMine ? Color.white.opacity(0.75) : Color.dcMuted)
         }
@@ -1057,6 +1165,12 @@ struct DMBubble: View {
             message.isMine ? Color.dcLink : (showSender ? senderTint.opacity(0.14) : Color.dcBubbleOther),
             in: RoundedRectangle(cornerRadius: 16)
         )
+    }
+}
+
+extension DMBubble where Accessory == EmptyView {
+    init(message: DMMessage, showSender: Bool = false) {
+        self.init(message: message, showSender: showSender) { EmptyView() }
     }
 }
 

@@ -199,6 +199,15 @@ extension DcampAPI {
     // MARK: - DM participants
 
     func dmArchive(convoID: Int) async throws { _ = try await rawData("dm_archive", ["convo": String(convoID)]) }
+    /// Edit / delete one of your own DMs (admins: anyone's). The server refuses bot
+    /// replies and a reply still being written.
+    func dmEdit(id: Int, bodyHTML: String) async throws {
+        _ = try await rawData("dm_edit", ["id": String(id), "body": bodyHTML])
+    }
+    func dmDelete(id: Int) async throws { _ = try await rawData("dm_delete", ["id": String(id)]) }
+    func dmChanges(convoID: Int, since: Int) async throws -> DMChanges {
+        try await call("dm_changes", ["id": String(convoID), "since": String(since)])
+    }
     func dmRemove(convoID: Int, personID: Int) async throws {
         _ = try await rawData("dm_remove", ["convo": String(convoID), "person": String(personID)])
     }

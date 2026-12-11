@@ -10,6 +10,7 @@ struct ComposeView: View {
         case editThread(message: MessageDetail)
         case editComment(comment: Comment)
         case editChat(line: ChatLine)
+        case editDM(message: DMMessage)
     }
 
     let mode: Mode
@@ -136,7 +137,7 @@ struct ComposeView: View {
         case .comment: return T("Reply")
         case .editThread: return T("Edit")
         case .editComment: return T("Edit comment")
-        case .editChat: return T("Edit message")
+        case .editChat, .editDM: return T("Edit message")
         }
     }
 
@@ -156,6 +157,7 @@ struct ComposeView: View {
         case .editThread(let m): return m.html
         case .editComment(let c): return c.html
         case .editChat(let l): return l.html
+        case .editDM(let m): return m.html
         default: return nil
         }
     }
@@ -256,6 +258,9 @@ struct ComposeView: View {
                 case .editChat(let l):
                     try await api.chatUpdate(id: l.id, bodyHTML: html)
                     markPosted(); onPosted(l.id); dismiss()
+                case .editDM(let m):
+                    try await api.dmEdit(id: m.id, bodyHTML: html)
+                    markPosted(); onPosted(m.id); dismiss()
                 }
             } catch {
                 self.error = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription

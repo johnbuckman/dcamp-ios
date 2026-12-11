@@ -795,8 +795,27 @@ struct DMMessage: Codable, Identifiable {
     var mine: Int?
     var streaming: Int?
     var sender: Person?
+    /// When its sender (or an admin) last edited it; 0 / nil = never.
+    var editedAt: Int?
     var isMine: Bool { (mine ?? 0) != 0 }
     var html: String { body ?? "" }
+    var isEdited: Bool { (editedAt ?? 0) > 0 }
+}
+
+/// dm_changes: messages edited, and ids deleted, at or after a time (the thread's
+/// `mark`). Lets an open conversation pick up edits/deletes in history it paged in.
+struct DMChanges: Codable {
+    struct Edit: Codable {
+        let id: Int
+        var body: String?
+        var editedAt: Int?
+        var lang: String?
+        var bodyTr: String?
+    }
+    var ok: Bool?
+    var mark: Int?
+    var edited: [Edit] = []
+    var deleted: [Int] = []
 }
 
 struct DMThread: Codable {
@@ -806,6 +825,8 @@ struct DMThread: Codable {
     var messages: [DMMessage] = []
     var hasMore: Int?
     var maxId: Int?
+    /// Time of the latest edit or delete in the conversation (0 = none yet).
+    var mark: Int?
     /// A Basecamp-backed conversation (a ping): what you write is cross-posted.
     var bcSynced: LooseBool?
 }

@@ -64,6 +64,11 @@ actor BookmarkFixtureServer {
     private var messageCalls = 0
     /// activity_feed calls so far (the activity-flaky / activity-then-fail modes).
     private var feedCalls = 0
+    /// DM edit/delete (dm_edit, dm_delete, dm_changes): bodies and times of edited
+    /// messages, deleted ids with their times, and the conversation's mark.
+    private var dmEdits: [Int: (body: String, at: Int)] = [:]
+    private var dmDeleted: [Int: Int] = [:]
+    private var dmMark = 0
 
     init() {
         items = BookmarkFixture.mode == "empty" ? [] : [BookmarkFixture.item(), BookmarkFixture.item(commentID: 12)] +
@@ -263,13 +268,29 @@ actor BookmarkFixtureServer {
         case "search":
             // One DM hit, in the server's real shape: type "ping", linked to its message.
             return Data(##"{"ok":true,"results":[{"type":"ping","id":5,"title":"Other member","snippet":"DM 5: conversation history.","link":"#/pings/7?m=5","created_at":1790000300,"score":1}],"people":[],"forums":[],"experts":[]}"##.utf8)
+        case "dm_edit", "dm_delete":
+            // Your own messages are the odd ids (see dm_thread); the server refuses others.
+            guard let id = Int(params["id"] ?? ""), id % 2 == 1, dmDeleted[id] == nil else {
+                return Data(#"{"ok":false,"error":"not allowed"}"#.utf8)
+            }
+            dmMark = max(dmMark + 1, Int(Date().timeIntervalSince1970))
+            if action == "dm_edit" { dmEdits[id] = (params["body"] ?? "", dmMark) } else { dmDeleted[id] = dmMark }
+            return Data(#"{"ok":true,"id":\#(id),"edited_at":\#(dmMark)}"#.utf8)
+        case "dm_changes":
+            let since = Int(params["since"] ?? "") ?? 0
+            let ed = dmEdits.filter { $0.value.at >= since && dmDeleted[$0.key] == nil }
+                .map { DMChanges.Edit(id: $0.key, body: $0.value.body, editedAt: $0.value.at) }
+            return try encoder.encode(DMChanges(ok: true, mark: dmMark, edited: ed,
+                                                deleted: dmDeleted.filter { $0.value >= since }.map(\.key)))
         case "dm_thread":
             await NewForYouFixtureServer.shared.dmOpened(Int(params["id"] ?? "") ?? 0)
             // A 100-message conversation, paged like the server: the newest `limit`,
             // or with bca/bid the `limit` before that message (DM history paging).
-            let all = (1...100).map { i in
-                DMMessage(id: i, body: "<p>DM \(i): conversation history.</p>", createdAt: 1_790_000_000 + i * 60,
-                          mine: i % 2, sender: i % 2 == 1 ? BookmarkFixture.author : Person(id: -6, name: "Other member", initials: "OM"))
+            // Your own (odd) messages can be edited and deleted (dm_edit, dm_delete).
+            let all = (1...100).filter { dmDeleted[$0] == nil }.map { i in
+                DMMessage(id: i, body: dmEdits[i]?.body ?? "<p>DM \(i): conversation history.</p>", createdAt: 1_790_000_000 + i * 60,
+                          mine: i % 2, sender: i % 2 == 1 ? BookmarkFixture.author : Person(id: -6, name: "Other member", initials: "OM"),
+                          editedAt: dmEdits[i]?.at)
             }
             let limit = Int(params["limit"] ?? "") ?? 40
             var older = all
@@ -280,7 +301,7 @@ actor BookmarkFixtureServer {
             let page = Array(older.suffix(limit))
             return try encoder.encode(DMThread(ok: true, id: 7, members: [BookmarkFixture.author, Person(id: -6, name: "Other member")],
                                                messages: page, hasMore: older.count > page.count ? 1 : 0, maxId: 100,
-                                               bcSynced: LooseBool(true)))
+                                               mark: dmMark, bcSynced: LooseBool(true)))
         case "chat":
             // Two lines by one author (grouped), another author, then a bot reply that
             // is still being written for the first few polls.
