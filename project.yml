@@ -11,8 +11,8 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "1.41"
-    CURRENT_PROJECT_VERSION: "42"
+    MARKETING_VERSION: "1.42"
+    CURRENT_PROJECT_VERSION: "43"
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: ""          # set your Apple Developer Team ID for device/App Store builds
     CODE_SIGN_STYLE: Automatic
