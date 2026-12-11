@@ -114,7 +114,6 @@ enum UIStringCatalog {
         "Decent Espresso staff",
         "decent user id",
         "Direct message",
-        "dcamp cannot create new chats that are copied to basecamp. This chat will remain only in dcamp and not be synced to basecamp.",
         "DM",
         "DMs",
         "Daily",

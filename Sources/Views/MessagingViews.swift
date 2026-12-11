@@ -721,17 +721,11 @@ final class DMThreadStore {
         return !older.isEmpty
     }
     var sendError: String?
-    /// Set once per conversation when the server says it can't be mirrored to Basecamp.
-    var notMirroredNotice = false
-    private static var warnedNotMirrored = Set<Int>()
     func send(html: String) async -> Bool {
         guard PlainText.hasContent(html) else { return false }   // a photo-only message counts
         UserActivity.touch()
         do {
-            let native = try await api.dmSend(convoID: convoID, bodyHTML: html)
-            if native, !Self.warnedNotMirrored.contains(convoID) {
-                Self.warnedNotMirrored.insert(convoID); notMirroredNotice = true
-            }
+            try await api.dmSend(convoID: convoID, bodyHTML: html)
             await reload(); return true
         }
         catch { sendError = (error as? DcampAPI.APIError)?.message ?? error.localizedDescription; return false }
@@ -915,11 +909,6 @@ struct DMThreadView: View {
         .task(id: notice) {
             guard notice != nil else { return }
             do { try await Task.sleep(for: .seconds(notice?.count ?? 0 > 80 ? 6 : 3)); notice = nil } catch {}
-        }
-        .onChange(of: store.notMirroredNotice) { _, on in
-            guard on else { return }
-            store.notMirroredNotice = false
-            notice = T("dcamp cannot create new chats that are copied to basecamp. This chat will remain only in dcamp and not be synced to basecamp.")
         }
         .alert(T("Couldn’t send"), isPresented: Binding(get: { store.sendError != nil }, set: { if !$0 { store.sendError = nil } })) {
             Button(T("OK")) { store.sendError = nil }
